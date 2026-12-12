@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "NutriShield — Context-Aware Cart Optimizer",
+  "version": "0.1.0",
+  "description": "Real-time ingredient safety auditing, greenwashing detection, cumulative basket toxicity tracking, and ±15% budget-preserved product swaps.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:5173/*",
+    "https://www.amazon.in/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "NutriShield"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost:5173/*",
+        "http://localhost:8000/*",
+        "https://www.amazon.in/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
