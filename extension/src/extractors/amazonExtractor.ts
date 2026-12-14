@@ -23,12 +23,19 @@ export function isAmazonIndiaDomain(): boolean {
 export function isAmazonIndiaCartPage(): boolean {
   if (!isAmazonIndiaDomain()) return false;
   const path = window.location.pathname.toLowerCase();
-  if (path.includes('/cart') || path.includes('/gp/cart')) {
+  if (
+    path.includes('/cart') ||
+    path.includes('/gp/cart') ||
+    path.includes('/gp/buy') ||
+    path.includes('/checkout')
+  ) {
     return true;
   }
   return Boolean(
     !isAmazonIndiaProductPage() &&
-      document.querySelector('#ewc-content .ewc-item[data-asin]'),
+      document.querySelector(
+        '#ewc-content .ewc-item[data-asin], #spc-orders [data-asin], #spc-center [data-asin], #checkoutDisplayPage [data-asin]',
+      ),
   );
 }
 
@@ -174,31 +181,130 @@ function parseCartItemQuantity(row: Element): number {
   return 1;
 }
 
+const AMAZON_CART_EXCLUDE_SELECTOR =
+  '#sc-saved-cart, #sc-secondary-cart, #rhf, #nutrishield-shadow-host, [class*="carousel" i], [data-feature-name*="carousel" i]';
+
+function getDistinctAmazonAsinsInContainer(container: Element): Set<string> {
+  const asins = new Set<string>();
+  if (container.getAttribute('data-asin')) {
+    const a = (container.getAttribute('data-asin') || '').trim().toUpperCase();
+    if (/^[A-Z0-9]{10}$/.test(a)) asins.add(a);
+  }
+  for (const el of Array.from(container.querySelectorAll('[data-asin]'))) {
+    const a = (el.getAttribute('data-asin') || '').trim().toUpperCase();
+    if (/^[A-Z0-9]{10}$/.test(a)) asins.add(a);
+  }
+  for (const link of Array.from(container.querySelectorAll('a[href*="/dp/"], a[href*="/gp/product/"]'))) {
+    const extracted = extractAsinFromUrl(link.getAttribute('href') || '');
+    if (extracted) asins.add(extracted);
+  }
+  return asins;
+}
+
+function findEnclosingAmazonCheckoutRow(anchor: Element, asin: string): Element {
+  let cur: Element | null = anchor.parentElement;
+  let best: Element = anchor;
+  let depth = 0;
+
+  while (cur && cur !== document.body && depth < 7) {
+    const distinct = getDistinctAmazonAsinsInContainer(cur);
+    if (distinct.size > 1) break;
+    if (distinct.has(asin)) {
+      best = cur;
+      const text = cur.textContent ?? '';
+      if (text.includes('₹') || extractAmazonCardPrice(cur) > 0) {
+        return cur;
+      }
+    }
+    cur = cur.parentElement;
+    depth += 1;
+  }
+
+  return best;
+}
+
+function extractRowTitle(row: Element, asin: string): string {
+  const titleSelectors = [
+    '.sc-product-title',
+    '.a-truncate-full',
+    '.ewc-item-title',
+    'a.a-link-normal .a-truncate-cut',
+    '.asin-title',
+    '[data-testid*="product-title" i]',
+    'a[href*="/dp/"]',
+    'a[href*="/gp/product/"]',
+    'span.a-text-bold',
+  ];
+
+  for (const sel of titleSelectors) {
+    const el = row.querySelector(sel);
+    const text = (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (text.length >= 4 && !/^\s*(?:₹|qty|quantity|delete|save for later)/i.test(text)) {
+      return text;
+    }
+  }
+
+  return `Amazon Item ${asin}`;
+}
+
 export function extractAmazonCartItems(): CartItemInput[] {
   if (!isAmazonIndiaDomain()) return [];
 
-  const rows = Array.from(
+  const candidateRows: Array<{ row: Element; asinOverride?: string }> = [];
+
+  // 1. Standard cart & side-cart rows
+  const directRows = Array.from(
     document.querySelectorAll(
-      '#sc-active-cart .sc-list-item[data-asin], #ewc-content .ewc-item[data-asin], [data-name="Active Items"] [data-asin]',
+      '#sc-active-cart .sc-list-item[data-asin], #ewc-content .ewc-item[data-asin], [data-name="Active Items"] [data-asin], #spc-orders [data-asin], .asin-row[data-asin]',
     ),
   );
+  for (const row of directRows) {
+    candidateRows.push({ row });
+  }
+
+  // 2. Final checkout (/gp/buy) review blocks & containers missing data-asin on wrapper
+  const checkoutNodes = Array.from(
+    document.querySelectorAll(
+      '#spc-orders .checkout-review-item, #spc-center .checkout-review-item, #checkoutDisplayPage .checkout-review-item, #spc-orders a[href*="/dp/"], #spc-orders a[href*="/gp/product/"], #spc-center a[href*="/dp/"], #checkoutDisplayPage a[href*="/dp/"]',
+    ),
+  );
+  for (const node of checkoutNodes) {
+    if (node.tagName.toLowerCase() === 'a') {
+      const asin = extractAsinFromUrl(node.getAttribute('href') || '');
+      if (asin) {
+        candidateRows.push({ row: findEnclosingAmazonCheckoutRow(node, asin), asinOverride: asin });
+      }
+    } else {
+      const childAsinEl = node.querySelector('[data-asin]');
+      const childLink = node.querySelector('a[href*="/dp/"], a[href*="/gp/product/"]');
+      const asin =
+        childAsinEl?.getAttribute('data-asin')?.trim().toUpperCase() ||
+        extractAsinFromUrl(childLink?.getAttribute('href') || '') ||
+        undefined;
+      candidateRows.push({ row: node, asinOverride: asin });
+    }
+  }
 
   const items: CartItemInput[] = [];
   const seenAsins = new Set<string>();
 
-  for (const row of rows) {
-    // Ignore "Saved for later" items
-    if (row.closest('#sc-saved-cart')) continue;
+  for (const { row, asinOverride } of candidateRows) {
+    if (row.closest(AMAZON_CART_EXCLUDE_SELECTOR)) continue;
 
-    const asin = row.getAttribute('data-asin')?.trim().toUpperCase() ?? '';
-    if (!/^[A-Z0-9]{10}$/.test(asin) || seenAsins.has(asin)) continue;
+    const rawAsin =
+      asinOverride ||
+      row.getAttribute('data-asin')?.trim().toUpperCase() ||
+      row.querySelector('[data-asin]')?.getAttribute('data-asin')?.trim().toUpperCase() ||
+      extractAsinFromUrl(row.querySelector('a[href*="/dp/"], a[href*="/gp/product/"]')?.getAttribute('href') || '') ||
+      '';
 
-    const titleEl = row.querySelector(
-      '.sc-product-title, .a-truncate-full, .ewc-item-title, a.a-link-normal .a-truncate-cut',
+    if (!/^[A-Z0-9]{10}$/.test(rawAsin) || seenAsins.has(rawAsin)) continue;
+
+    const name = extractRowTitle(row, rawAsin);
+
+    const priceEl = row.querySelector(
+      '.sc-product-price, .a-price .a-offscreen, .a-color-price, .spc-price',
     );
-    const name = (titleEl?.textContent ?? '').replace(/\s+/g, ' ').trim() || `Amazon Item ${asin}`;
-
-    const priceEl = row.querySelector('.sc-product-price, .a-price .a-offscreen');
     let price_inr = parseInrPrice(priceEl?.textContent);
     if (price_inr <= 0) {
       price_inr = extractAmazonCardPrice(row);
@@ -207,15 +313,15 @@ export function extractAmazonCartItems(): CartItemInput[] {
     const qty = parseCartItemQuantity(row);
     const imgEl = row.querySelector('img.sc-product-image, img');
     const image_url = imgEl?.getAttribute('src')?.trim() || '';
-    const product_url = `https://www.amazon.in/dp/${asin}`;
+    const product_url = `https://www.amazon.in/dp/${rawAsin}`;
 
-    seenAsins.add(asin);
+    seenAsins.add(rawAsin);
     items.push({
-      id: asin,
-      asin,
+      id: rawAsin,
+      asin: rawAsin,
       name,
       category: detectAmazonCategory(name),
-      price_inr,
+      price_inr: Number.isFinite(price_inr) && price_inr > 0 ? price_inr : 0,
       qty,
       claims: extractClaimsFromText(name, []),
       ingredients: '',
@@ -226,7 +332,7 @@ export function extractAmazonCartItems(): CartItemInput[] {
     });
   }
 
-  console.log('[NutriShield] Extracted Amazon cart items:', items.length);
+  console.log('[NutriShield] Extracted Amazon cart/checkout items:', items.length);
   return items;
 }
 
@@ -274,7 +380,11 @@ export function observeAmazonCartChanges(
       cleanupAll();
       return;
     }
-    const scActive = document.getElementById('sc-active-cart');
+    const scActive =
+      document.getElementById('sc-active-cart') ||
+      document.getElementById('spc-orders') ||
+      document.getElementById('checkoutDisplayPage') ||
+      document.getElementById('spc-center');
     if (scActive && !activeObserver) {
       activeObserver = new MutationObserver(() => scheduleEmit());
       activeObserver.observe(scActive, {

@@ -24,17 +24,26 @@ const ALLOWED_AUTH_ORIGINS = new Set([
   'http://127.0.0.1:8000',
 ]);
 
-async function syncAuthTokenAndProfile(token: string): Promise<void> {
+async function syncAuthTokenAndProfile(
+  token: string,
+  inlineProfile?: unknown,
+  inlineUser?: unknown,
+): Promise<void> {
   if (!isExtensionContextValid()) {
     return;
   }
 
-  const decodedUser = decodeJwtUser(token);
+  const decodedUser = extractUserFromPayload(inlineUser) ?? decodeJwtUser(token);
   const initialUpdate: Record<string, unknown> = {
     [STORAGE_KEYS.TOKEN]: token,
   };
   if (decodedUser) {
     initialUpdate[STORAGE_KEYS.USER] = decodedUser;
+  }
+  if (inlineProfile && typeof inlineProfile === 'object') {
+    const quickProfile = normalizeProfile(inlineProfile);
+    quickProfile.syncedAt = new Date().toISOString();
+    initialUpdate[STORAGE_KEYS.PROFILE] = quickProfile;
   }
 
   await safeStorageSet(initialUpdate);
@@ -77,6 +86,17 @@ function registerAuthSyncListener(): void {
   }
   globalWindow.__nutrishieldAuthListenerBound = true;
 
+  if (ALLOWED_AUTH_ORIGINS.has(window.location.origin) && isExtensionContextValid()) {
+    try {
+      const existingToken = window.localStorage.getItem(STORAGE_KEYS.TOKEN);
+      if (typeof existingToken === 'string' && existingToken.trim().length > 0) {
+        void syncAuthTokenAndProfile(existingToken.trim());
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
   window.addEventListener('message', (event: MessageEvent) => {
     if (event.source !== window) {
       return;
@@ -88,14 +108,19 @@ function registerAuthSyncListener(): void {
       return;
     }
 
-    const payload = event.data as { type?: unknown; token?: unknown } | null;
+    const payload = event.data as {
+      type?: unknown;
+      token?: unknown;
+      profile?: unknown;
+      user?: unknown;
+    } | null;
     if (!payload || typeof payload !== 'object') {
       return;
     }
 
     if (payload.type === 'NUTRISHIELD_AUTH_TOKEN') {
       if (typeof payload.token === 'string' && payload.token.trim().length > 0) {
-        void syncAuthTokenAndProfile(payload.token.trim());
+        void syncAuthTokenAndProfile(payload.token.trim(), payload.profile, payload.user);
       } else if (payload.token === null) {
         void safeStorageRemove([STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER]);
       }

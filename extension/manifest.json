@@ -13,6 +13,7 @@
     "http://127.0.0.1:8000/*",
     "http://localhost:5173/*",
     "https://www.amazon.in/*",
+    "https://www.flipkart.com/*",
     "https://*/*"
   ],
   "action": {
@@ -27,7 +28,8 @@
       "matches": [
         "http://localhost:5173/*",
         "http://localhost:8000/*",
-        "https://www.amazon.in/*"
+        "https://www.amazon.in/*",
+        "https://www.flipkart.com/*"
       ],
       "js": [
         "content.js"

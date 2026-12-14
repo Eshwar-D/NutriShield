@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { NutriShieldLogo } from '../components/NutriShieldLogo';
 import { API_BASE_URL, syncAuthToExtension } from '../lib/authBridge';
 import type { AuthResponse } from '../types';
 
@@ -60,22 +61,20 @@ export const Register: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto max-w-md px-6 py-12">
-      <div className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-7">
-        <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[#14532D]">
-          New Health Account
-        </div>
-        <h1 className="mt-1.5 text-xl font-semibold tracking-[-0.01em] text-[#111827]">
+    <div className="mx-auto max-w-md px-6 py-14">
+      <div className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-8 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <NutriShieldLogo size="md" subtitle="New Health Account" />
+        <h1 className="font-display mt-4 text-2xl font-bold tracking-tight text-[#0F172A]">
           Create your NutriShield profile
         </h1>
-        <p className="mt-1 text-sm text-[#4B5563]">
+        <p className="mt-2 text-[15px] leading-relaxed text-[#475569]">
           Set up your biological constraints once and audit every storefront tab in real
           time.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
-            <label htmlFor="reg-name" className="block text-xs font-medium text-[#111827]">
+            <label htmlFor="reg-name" className="block text-sm font-medium text-[#0F172A]">
               Full Name
             </label>
             <input
@@ -86,12 +85,12 @@ export const Register: React.FC = () => {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Aarav Sharma"
-              className="mt-1.5 w-full rounded-md border border-[#E5E7EB] bg-[#FAF9F6] px-3 py-2 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#14532D] focus:bg-[#FFFFFF] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3.5 py-2.5 text-[15px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="reg-email" className="block text-xs font-medium text-[#111827]">
+            <label htmlFor="reg-email" className="block text-sm font-medium text-[#0F172A]">
               Email Address
             </label>
             <input
@@ -102,12 +101,12 @@ export const Register: React.FC = () => {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="mt-1.5 w-full rounded-md border border-[#E5E7EB] bg-[#FAF9F6] px-3 py-2 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#14532D] focus:bg-[#FFFFFF] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3.5 py-2.5 text-[15px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="reg-password" className="block text-xs font-medium text-[#111827]">
+            <label htmlFor="reg-password" className="block text-sm font-medium text-[#0F172A]">
               Password
             </label>
             <input
@@ -119,12 +118,12 @@ export const Register: React.FC = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 6 characters"
-              className="mt-1.5 w-full rounded-md border border-[#E5E7EB] bg-[#FAF9F6] px-3 py-2 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#14532D] focus:bg-[#FFFFFF] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3.5 py-2.5 text-[15px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
 
           {error && (
-            <div className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2.5 text-xs font-medium text-[#B91C1C]">
+            <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm font-medium text-[#B91C1C]">
               {error}
             </div>
           )}
@@ -132,15 +131,15 @@ export const Register: React.FC = () => {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-md bg-[#14532D] px-4 py-2.5 text-sm font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534] disabled:opacity-60"
+            className="w-full rounded-lg bg-[#134E2A] px-4 py-3 text-[15px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534] disabled:opacity-60"
           >
             {loading ? 'Creating Account...' : 'Create Account'}
           </button>
         </form>
 
-        <p className="mt-5 border-t border-[#E5E7EB] pt-4 text-center text-xs text-[#4B5563]">
+        <p className="mt-6 border-t border-[#E2E0D8] pt-4 text-center text-sm text-[#475569]">
           Already registered?{' '}
-          <Link to="/login" className="font-semibold text-[#14532D] hover:underline">
+          <Link to="/login" className="font-semibold text-[#134E2A] hover:underline">
             Sign in instead
           </Link>
         </p>

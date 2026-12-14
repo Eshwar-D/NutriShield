@@ -121,7 +121,10 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message?.type === 'NUTRISHIELD_FETCH_HTML' && message.url) {
-      if (!message.url.startsWith('https://www.amazon.in/')) {
+      if (
+        !message.url.startsWith('https://www.amazon.in/') &&
+        !message.url.startsWith('https://www.flipkart.com/')
+      ) {
         sendResponse({ ok: false, error: 'Unsupported fetch origin.' });
         return false;
       }
@@ -131,15 +134,23 @@ chrome.runtime.onMessage.addListener(
       })
         .then(async (res) => {
           const html = await res.text();
+          const isBotBlock =
+            res.status === 403 ||
+            res.status === 429 ||
+            res.status === 503 ||
+            /validateCaptcha|Robot Check|Enter the characters you see|sorry, we just need to make sure you['’]re not a robot|g-recaptcha|cf-challenge|automated access/i.test(
+              html,
+            );
           if (!res.ok) {
             sendResponse({
               ok: false,
               status: res.status,
+              isBotBlock,
               error: `Fetch failed (${res.status})`,
             });
             return;
           }
-          sendResponse({ ok: true, html, status: res.status });
+          sendResponse({ ok: true, html, status: res.status, isBotBlock });
         })
         .catch((err: unknown) => {
           sendResponse({

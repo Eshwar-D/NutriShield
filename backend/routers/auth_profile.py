@@ -65,6 +65,11 @@ def register_user(payload: UserCreate, db: Session = Depends(get_db)) -> AuthRes
     db.add(user)
     db.flush()
 
+    orphan_profile = db.scalar(select(UserProfile).where(UserProfile.user_id == user.id))
+    if orphan_profile is not None:
+        db.delete(orphan_profile)
+        db.flush()
+
     profile = UserProfile(user_id=user.id)
     db.add(profile)
     db.commit()

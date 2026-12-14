@@ -5,3 +5,10 @@ pydantic[email]
 bcrypt
 pyjwt
 python-multipart
+pillow
+rapidocr-onnxruntime
+easyocr
+httpx
+beautifulsoup4
+python-dotenv
+google-genai

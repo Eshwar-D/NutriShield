@@ -11,9 +11,10 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import User
 
-JWT_SECRET_KEY = os.getenv(
-    "NUTRISHIELD_JWT_SECRET",
-    "nutrishield-dev-secret-change-in-production-32bytes",
+JWT_SECRET_KEY = (
+    os.getenv("NUTRISHIELD_SECRET_KEY")
+    or os.getenv("NUTRISHIELD_JWT_SECRET")
+    or "nutrishield-dev-secret-change-in-production-32bytes"
 )
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.getenv("NUTRISHIELD_JWT_EXPIRE_MINUTES", "10080"))  # 7 days
@@ -86,3 +87,25 @@ def get_current_user(
         raise auth_error
 
     return user
+
+
+def get_optional_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """Return active User when valid Bearer JWT is supplied, otherwise None."""
+    if not credentials or credentials.scheme.lower() != "bearer" or not credentials.credentials:
+        return None
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            JWT_SECRET_KEY,
+            algorithms=[JWT_ALGORITHM],
+        )
+        sub = payload.get("sub")
+        if not sub:
+            return None
+        user_id = int(sub)
+    except (jwt.PyJWTError, ValueError, TypeError):
+        return None
+    return db.get(User, user_id)

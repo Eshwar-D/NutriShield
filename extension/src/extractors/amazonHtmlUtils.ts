@@ -63,6 +63,15 @@ const BUYBOX_CONTAINER_SELECTORS = [
   '#tp_price_block_total_price_ww',
 ];
 
+const BOT_OR_CAPTCHA_RE =
+  /validateCaptcha|Robot Check|Enter the characters you see|sorry, we just need to make sure you['’]re not a robot|type the characters you see|g-recaptcha|cf-challenge|automated access/i;
+
+export function isBotOrCaptchaHtml(html: string | null | undefined): boolean {
+  if (!html || typeof html !== 'string') return true;
+  if (html.trim().length < 250) return true;
+  return BOT_OR_CAPTCHA_RE.test(html);
+}
+
 export function parseInrPrice(raw: string | null | undefined): number {
   if (!raw) return 0;
   // Strip ₹, INR, commas, and whitespace before parseFloat

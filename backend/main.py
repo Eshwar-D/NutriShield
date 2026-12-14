@@ -1,10 +1,18 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
 from database import init_db
+from routers.audit import router as audit_router
 from routers.auth_profile import router as auth_profile_router
+from routers.checkout import router as checkout_router
+from routers.ocr import router as ocr_router
+from routers.products import router as products_router
 
 
 @asynccontextmanager
@@ -25,14 +33,22 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "https://www.amazon.in",
+        "https://www.flipkart.com",
     ],
-    allow_origin_regex=r"^chrome-extension://.*$",
+    allow_origin_regex=r"^(chrome-extension://.*|https://.*|http://localhost:\d+|http://127\.0\.0\.1:\d+)$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(auth_profile_router)
+app.include_router(products_router)
+app.include_router(ocr_router)
+app.include_router(audit_router)
+app.include_router(checkout_router)
 
 
 @app.get("/api/health")

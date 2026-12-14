@@ -40,6 +40,6 @@ export function syncAuthToExtension(
     profile,
   };
 
-  window.postMessage({ type: 'NUTRISHIELD_AUTH_TOKEN', token }, '*');
+  window.postMessage({ type: 'NUTRISHIELD_AUTH_TOKEN', token, profile }, '*');
   window.dispatchEvent(new Event('nutrishield:web-auth-changed'));
 }

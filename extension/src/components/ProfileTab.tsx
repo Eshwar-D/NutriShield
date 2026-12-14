@@ -5,6 +5,8 @@ import {
   DERM_CONDITIONS,
   METABOLIC_CONDITIONS,
   PROFILE_PRESETS,
+  SCALP_TYPES,
+  SKIN_TYPES,
   decodeJwtUser,
   extractUserFromPayload,
   fetchCloudProfile,
@@ -147,20 +149,20 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       {/* Account & Sync Section */}
-      <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5">
+      <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         {token ? (
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2.5">
             <div className="min-w-0">
-              <div className="ns-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#14532D]">
+              <div className="ns-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[#15803D]">
                 Cloud Profile Linked
               </div>
-              <div className="truncate text-[12px] font-semibold text-[#111827]">
+              <div className="truncate text-[15px] font-semibold text-[#0F172A]">
                 {user?.name || user?.email || 'Authenticated User'}
               </div>
               {user?.name && user?.email && (
-                <div className="ns-mono truncate text-[11px] text-[#4B5563]">
+                <div className="ns-mono truncate text-[13px] text-[#475569]">
                   {user.email}
                 </div>
               )}
@@ -168,7 +170,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             <button
               type="button"
               onClick={onSignOut}
-              className="shrink-0 rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2.5 py-1.5 text-[11px] font-semibold text-[#111827] transition-colors hover:border-[#B91C1C] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+              className="shrink-0 rounded-lg border border-[#E2E0D8] bg-[#F2EFE9] px-3 py-1.5 text-[13px] font-semibold text-[#0F172A] transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
             >
               Sign Out
             </button>
@@ -182,20 +184,20 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               className="flex w-full items-center justify-between text-left"
             >
               <div>
-                <div className="text-[12px] font-semibold text-[#111827]">
+                <div className="text-[15px] font-semibold text-[#0F172A]">
                   Sign in to Sync Profile
                 </div>
-                <div className="text-[11px] text-[#4B5563]">
+                <div className="text-[13px] text-[#475569]">
                   Optional cloud sync via localhost:8000
                 </div>
               </div>
               <svg
-                width="14"
-                height="14"
+                width="16"
+                height="16"
                 viewBox="0 0 14 14"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
-                className={`text-[#4B5563] transition-transform ${authExpanded ? 'rotate-180' : ''}`}
+                className={`text-[#475569] transition-transform ${authExpanded ? 'rotate-180' : ''}`}
                 aria-hidden="true"
               >
                 <path
@@ -209,11 +211,11 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             </button>
 
             {authExpanded && (
-              <form onSubmit={handleSignIn} className="mt-3 space-y-2 border-t border-[#E5E7EB] pt-3">
+              <form onSubmit={handleSignIn} className="mt-3 space-y-2.5 border-t border-[#E2E0D8] pt-3">
                 <div>
                   <label
                     htmlFor="ns-login-email"
-                    className="block text-[11px] font-medium text-[#4B5563]"
+                    className="block text-[13px] font-medium text-[#475569]"
                   >
                     Email
                   </label>
@@ -223,13 +225,13 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="shopper@example.com"
-                    className="mt-1 w-full rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2.5 py-1.5 text-[12px] text-[#111827] placeholder-[#9CA3AF] focus:border-[#14532D] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3 py-2 text-[14px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="ns-login-password"
-                    className="block text-[11px] font-medium text-[#4B5563]"
+                    className="block text-[13px] font-medium text-[#475569]"
                   >
                     Password
                   </label>
@@ -239,12 +241,12 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="mt-1 w-full rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2.5 py-1.5 text-[12px] text-[#111827] placeholder-[#9CA3AF] focus:border-[#14532D] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3 py-2 text-[14px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
                   />
                 </div>
 
                 {authError && (
-                  <div className="rounded border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] text-[#B91C1C]">
+                  <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[13px] text-[#B91C1C]">
                     {authError}
                   </div>
                 )}
@@ -252,7 +254,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 <button
                   type="submit"
                   disabled={authLoading}
-                  className="w-full rounded bg-[#14532D] px-3 py-1.5 text-[12px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534] disabled:opacity-60"
+                  className="w-full rounded-lg bg-[#134E2A] px-3.5 py-2 text-[14px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534] disabled:opacity-60"
                 >
                   {authLoading ? 'Signing In...' : 'Sign In'}
                 </button>
@@ -262,17 +264,66 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         )}
       </section>
 
-      {/* One-Click Demo Presets */}
-      <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5">
+      {/* Skin Type & Scalp Type Selectors */}
+      <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <h2 className="ns-display text-[15px] font-bold text-[#0F172A]">
+          Skin &amp; Scalp Profile
+        </h2>
+        <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+          <div>
+            <label
+              htmlFor="ns-ext-skin-type"
+              className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569]"
+            >
+              Skin Type
+            </label>
+            <select
+              id="ns-ext-skin-type"
+              value={profile.skin_type || 'Normal'}
+              onChange={(e) => onUpdateProfile({ ...profile, skin_type: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-2.5 py-1.5 text-[13px] font-medium text-[#0F172A] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
+            >
+              {SKIN_TYPES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="ns-ext-scalp-type"
+              className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569]"
+            >
+              Scalp Type
+            </label>
+            <select
+              id="ns-ext-scalp-type"
+              value={profile.scalp_type || 'Normal'}
+              onChange={(e) => onUpdateProfile({ ...profile, scalp_type: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-2.5 py-1.5 text-[13px] font-medium text-[#0F172A] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
+            >
+              {SCALP_TYPES.map((sc) => (
+                <option key={sc} value={sc}>
+                  {sc}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* Quick Profile Presets */}
+      <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         <div className="flex items-center justify-between">
-          <h2 className="text-[12px] font-semibold text-[#111827]">
-            One-Click Demo Presets
+          <h2 className="ns-display text-[15px] font-bold text-[#0F172A]">
+            Profile Presets
           </h2>
-          <span className="ns-mono text-[10px] font-medium uppercase text-[#4B5563]">
+          <span className="ns-mono text-[11px] font-medium uppercase text-[#475569]">
             Quick Switch
           </span>
         </div>
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
           {(PROFILE_PRESETS ?? []).map((preset) => {
             const isActive = profilesMatchPreset(profile, preset.profile);
             return (
@@ -280,10 +331,10 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 key={preset.id}
                 type="button"
                 onClick={() => handleApplyPreset(preset.profile)}
-                className={`rounded border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                className={`rounded-lg border px-3 py-2 text-left text-[13px] font-medium transition-colors ${
                   isActive
-                    ? 'border-[#14532D] bg-[#F0FDF4] font-semibold text-[#14532D]'
-                    : 'border-[#E5E7EB] bg-[#FAF9F6] text-[#111827] hover:border-[#14532D]/50'
+                    ? 'border-[#134E2A] bg-[#ECFDF5] font-semibold text-[#134E2A]'
+                    : 'border-[#E2E0D8] bg-[#F8F7F4] text-[#0F172A] hover:border-[#134E2A]/60'
                 }`}
               >
                 {preset.label}
@@ -294,23 +345,23 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       </section>
 
       {/* Metabolic & Dietary Toggles */}
-      <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5">
-        <h2 className="text-[12px] font-semibold text-[#111827]">
-          Metabolic &amp; Dietary
+      <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <h2 className="ns-display text-[15px] font-bold text-[#0F172A]">
+          Metabolic &amp; Dietary ({METABOLIC_CONDITIONS.length})
         </h2>
-        <div className="mt-2 divide-y divide-[#E5E7EB]">
+        <div className="mt-2 divide-y divide-[#E2E0D8]">
           {(METABOLIC_CONDITIONS ?? []).map((cond) => {
             const checked = Boolean(profile[cond.key]);
             return (
               <label
                 key={cond.key}
-                className="flex cursor-pointer items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
+                className="flex cursor-pointer items-center justify-between gap-2.5 py-2.5 first:pt-1 last:pb-0"
               >
                 <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-[#111827]">
+                  <div className="text-[14px] font-medium text-[#0F172A]">
                     {cond.label}
                   </div>
-                  <div className="truncate text-[10px] text-[#4B5563]">
+                  <div className="truncate text-[12px] text-[#475569]">
                     {cond.hint}
                   </div>
                 </div>
@@ -318,7 +369,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                   type="checkbox"
                   checked={checked}
                   onChange={() => handleToggleCondition(cond.key)}
-                  className="h-4 w-4 shrink-0 cursor-pointer accent-[#14532D]"
+                  className="h-4 w-4 shrink-0 cursor-pointer accent-[#134E2A]"
                 />
               </label>
             );
@@ -327,23 +378,23 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       </section>
 
       {/* Dermatological & Topical Toggles */}
-      <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5">
-        <h2 className="text-[12px] font-semibold text-[#111827]">
-          Dermatological &amp; Topical
+      <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <h2 className="ns-display text-[15px] font-bold text-[#0F172A]">
+          Dermatological &amp; Topical ({DERM_CONDITIONS.length})
         </h2>
-        <div className="mt-2 divide-y divide-[#E5E7EB]">
+        <div className="mt-2 divide-y divide-[#E2E0D8]">
           {(DERM_CONDITIONS ?? []).map((cond) => {
             const checked = Boolean(profile[cond.key]);
             return (
               <label
                 key={cond.key}
-                className="flex cursor-pointer items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
+                className="flex cursor-pointer items-center justify-between gap-2.5 py-2.5 first:pt-1 last:pb-0"
               >
                 <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-[#111827]">
+                  <div className="text-[14px] font-medium text-[#0F172A]">
                     {cond.label}
                   </div>
-                  <div className="truncate text-[10px] text-[#4B5563]">
+                  <div className="truncate text-[12px] text-[#475569]">
                     {cond.hint}
                   </div>
                 </div>
@@ -351,7 +402,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                   type="checkbox"
                   checked={checked}
                   onChange={() => handleToggleCondition(cond.key)}
-                  className="h-4 w-4 shrink-0 cursor-pointer accent-[#14532D]"
+                  className="h-4 w-4 shrink-0 cursor-pointer accent-[#134E2A]"
                 />
               </label>
             );
@@ -360,39 +411,39 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       </section>
 
       {/* Custom Avoid Ingredients */}
-      <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5">
-        <h2 className="text-[12px] font-semibold text-[#111827]">
+      <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <h2 className="ns-display text-[15px] font-bold text-[#0F172A]">
           Custom Avoid Ingredients
         </h2>
-        <form onSubmit={handleAddCustomIngredient} className="mt-2 flex gap-1.5">
+        <form onSubmit={handleAddCustomIngredient} className="mt-2.5 flex gap-2">
           <input
             type="text"
             value={customInput}
             onChange={(e) => setCustomInput(e.target.value)}
             placeholder="e.g. Aspartame, INS 211"
-            className="min-w-0 flex-1 rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2.5 py-1.5 text-[12px] text-[#111827] placeholder-[#9CA3AF] focus:border-[#14532D] focus:bg-[#FFFFFF] focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3 py-2 text-[14px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#134E2A] focus:bg-[#FFFFFF] focus:outline-none"
           />
           <button
             type="submit"
-            className="shrink-0 rounded bg-[#14532D] px-3 py-1.5 text-[11px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
+            className="shrink-0 rounded-lg bg-[#134E2A] px-3.5 py-2 text-[13px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
           >
             Add
           </button>
         </form>
 
         {(profile.custom_avoid_ingredients ?? []).length > 0 ? (
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex flex-wrap gap-1.5">
             {(profile.custom_avoid_ingredients ?? []).map((ingredient) => (
               <span
                 key={ingredient}
-                className="ns-mono inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2 py-0.5 text-[11px] text-[#111827]"
+                className="ns-mono inline-flex items-center gap-1.5 rounded-md border border-[#E2E0D8] bg-[#F2EFE9] px-2.5 py-1 text-[12px] text-[#0F172A]"
               >
                 <span>{ingredient}</span>
                 <button
                   type="button"
                   onClick={() => handleRemoveCustomIngredient(ingredient)}
                   aria-label={`Remove ${ingredient}`}
-                  className="ml-0.5 text-[#4B5563] hover:text-[#B91C1C]"
+                  className="ml-0.5 text-[#475569] hover:text-[#B91C1C]"
                 >
                   ×
                 </button>
@@ -400,7 +451,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             ))}
           </div>
         ) : (
-          <p className="mt-2 text-[11px] text-[#4B5563]">
+          <p className="mt-2.5 text-[13px] text-[#475569]">
             No custom avoided compounds added.
           </p>
         )}

@@ -7,6 +7,8 @@ import type {
   ExtensionStatusResponse,
   ExtractionTier,
   HealthProfile,
+  PlatformCartsMap,
+  ProductAiSummaryResult,
   SubstituteOption,
 } from '../types';
 import {
@@ -22,13 +24,18 @@ import {
   safeAddStorageChangeListener,
   safeSendMessage,
   safeStorageGet,
+  safeStorageSet,
 } from '../utils/chromeSafe';
 import {
   DEMO_SAMPLE_CART,
   auditCartOrItem,
   enrichAmazonCartItems,
+  enrichFlipkartCartItems,
   fetchCheckoutSummary,
+  fetchProductAiSummary,
   findAmazonAlternatives,
+  findFlipkartAlternatives,
+  resolveMissingCartIngredients,
   synthesizeLocalCheckoutSummary,
 } from '../utils/auditClient';
 import { getLocalBest4ForItem } from '../utils/localFallbackAudit';
@@ -45,7 +52,16 @@ import {
   observeAmazonCartChanges,
   observeAmazonVariantChanges,
 } from '../extractors/amazonExtractor';
+import {
+  extractFlipkartCartItems,
+  extractFlipkartProduct,
+  isFlipkartCartPage,
+  isFlipkartProductPage,
+  observeFlipkartCartChanges,
+  observeFlipkartProductChanges,
+} from '../extractors/flipkartExtractor';
 import { extractUniversalProduct } from '../extractors/universalExtractor';
+import { NutriShieldBrandMark } from './NutriShieldBrandMark';
 
 const CONDITION_LABELS: Array<{ key: keyof HealthProfile; shortLabel: string }> = [
   ...METABOLIC_CONDITIONS.map((c) => ({
@@ -59,7 +75,17 @@ const CONDITION_LABELS: Array<{ key: keyof HealthProfile; shortLabel: string }> 
             ? 'Hypertension'
             : c.key === 'nut_allergy'
               ? 'Nut Allergy'
-              : 'Lactose',
+              : c.key === 'lactose_intolerance'
+                ? 'Lactose'
+                : c.key === 'soy_allergy'
+                  ? 'Soy Allergy'
+                  : c.key === 'histamine_intolerance'
+                    ? 'Histamine'
+                    : c.key === 'fructose_malabsorption'
+                      ? 'Fructose'
+                      : c.key === 'sulfite_sensitivity'
+                        ? 'Sulfites'
+                        : 'Additives',
   })),
   ...DERM_CONDITIONS.map((c) => ({
     key: c.key,
@@ -70,7 +96,15 @@ const CONDITION_LABELS: Array<{ key: keyof HealthProfile; shortLabel: string }> 
           ? 'Psoriasis'
           : c.key === 'fragrance_allergy'
             ? 'Fragrance'
-            : 'Sulfates',
+            : c.key === 'sulfate_intolerance'
+              ? 'Sulfates'
+              : c.key === 'paraben_sensitivity'
+                ? 'Parabens'
+                : c.key === 'acne_comedogenic_prone'
+                  ? 'Comedogenic'
+                  : c.key === 'rosacea_sensitivity'
+                    ? 'Rosacea'
+                    : 'Silicones',
   })),
 ];
 
@@ -78,13 +112,15 @@ const TIER_BADGE_LABELS: Record<ExtractionTier, string> = {
   'local-store': 'Storefront DOM',
   amazon: 'Amazon.in Live',
   'amazon-cart': 'Amazon.in Cart',
+  flipkart: 'Flipkart Live',
+  'flipkart-cart': 'Flipkart Cart',
   universal: 'JSON-LD / DOM',
   demo: 'Demo Sample Cart',
 };
 
 function isCartOrCheckoutPath(): boolean {
   const path = window.location.pathname.toLowerCase();
-  return /\/(cart|gp\/cart|gp\/buy|checkout|basket)/.test(path);
+  return /\/(cart|gp\/cart|gp\/buy|viewcart|checkout|basket)/.test(path);
 }
 
 function formatInr(amount: number): string {
@@ -100,7 +136,7 @@ function formatDeltaPct(delta: number): string {
 }
 
 function getScoreBadgeClasses(score: number): string {
-  if (score >= 80) return 'border-[#14532D]/20 bg-[#F0FDF4] text-[#14532D]';
+  if (score >= 80) return 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]';
   if (score >= 60) return 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]';
   return 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]';
 }
@@ -111,12 +147,12 @@ const ProductThumb: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => 
   if (!src || failed) {
     return (
       <div
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-[#E5E7EB] bg-[#FAF9F6] text-[#9CA3AF]"
+        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] text-[#94A3B8]"
         aria-hidden="true"
       >
         <svg
-          width="18"
-          height="18"
+          width="20"
+          height="20"
           viewBox="0 0 20 20"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
@@ -148,7 +184,7 @@ const ProductThumb: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => 
       src={src}
       alt={alt}
       onError={() => setFailed(true)}
-      className="h-12 w-12 shrink-0 rounded border border-[#E5E7EB] bg-[#FFFFFF] object-contain p-0.5"
+      className="h-14 w-14 shrink-0 rounded-lg border border-[#E2E0D8] bg-[#FFFFFF] object-contain p-1"
     />
   );
 };
@@ -195,6 +231,7 @@ export const DrawerShell: React.FC = () => {
   const [amazonAltLoading, setAmazonAltLoading] = useState(false);
   const [amazonAltQuery, setAmazonAltQuery] = useState<string | null>(null);
   const [amazonSubstitutes, setAmazonSubstitutes] = useState<Record<string, SubstituteOption[]>>({});
+  const [catalogFallbackMap, setCatalogFallbackMap] = useState<Record<string, boolean>>({});
   // Rule B optional expansion state for safe items
   const [expandedSafeBest4, setExpandedSafeBest4] = useState<Record<string, boolean>>({});
   const [optionalBest4Loading, setOptionalBest4Loading] = useState<Record<string, boolean>>({});
@@ -203,7 +240,38 @@ export const DrawerShell: React.FC = () => {
   );
 
   const lastAmazonSearchKeyRef = useRef<string>('');
+  const resolvedAttemptedRef = useRef<Set<string>>(new Set());
   const isDemoModeRef = useRef<boolean>(false);
+  const tokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
+  const [resolvingIngredients, setResolvingIngredients] = useState(false);
+  const [platformCarts, setPlatformCarts] = useState<PlatformCartsMap>({
+    store: [],
+    amazon: [],
+    flipkart: [],
+  });
+  const [checkoutScope, setCheckoutScope] = useState<'current' | 'combined'>('current');
+  const [combinedCheckoutSummary, setCombinedCheckoutSummary] =
+    useState<CheckoutSummaryResponse | null>(null);
+  const [combinedAudit, setCombinedAudit] = useState<CartAuditResponse | null>(null);
+  const [combinedLoading, setCombinedLoading] = useState(false);
+
+  const [aiSummaries, setAiSummaries] = useState<Record<string, ProductAiSummaryResult>>({});
+  const [aiLoadingKey, setAiLoadingKey] = useState<string | null>(null);
+  const [aiExpanded, setAiExpanded] = useState<Record<string, boolean>>({});
+
+  const profileHash = useMemo(() => JSON.stringify(profile), [profile]);
+
+  // Clear stale cached Best 4 lists when health profile changes across open tabs
+  useEffect(() => {
+    setAmazonSubstitutes({});
+    setCatalogFallbackMap({});
+    setOptionalLocalBest4({});
+  }, [profileHash]);
 
   const runLivePageExtraction = useCallback(() => {
     isDemoModeRef.current = false;
@@ -226,11 +294,16 @@ export const DrawerShell: React.FC = () => {
       const rawCart = extractAmazonCartItems();
       setCartItems(rawCart);
       if (rawCart.length > 0) {
-        void enrichAmazonCartItems(rawCart).then((enriched) => {
-          if (!isDemoModeRef.current) {
-            setCartItems(enriched);
-          }
-        });
+        setResolvingIngredients(true);
+        void enrichAmazonCartItems(rawCart, tokenRef.current)
+          .then((enriched) => {
+            if (!isDemoModeRef.current) {
+              setCartItems(enriched);
+            }
+          })
+          .finally(() => {
+            setResolvingIngredients(false);
+          });
       }
       return;
     }
@@ -238,6 +311,41 @@ export const DrawerShell: React.FC = () => {
     if (isAmazonIndiaProductPage()) {
       setTier('amazon');
       const extracted = extractAmazonProduct();
+      setCartItems(extracted.item ? [extracted.item] : []);
+      if (extracted.imageUrls.length > 1) {
+        setSelectedImageIdx(1);
+      } else {
+        setSelectedImageIdx(0);
+      }
+      if (isCartOrCheckoutPath()) {
+        setActiveTab('checkout');
+      }
+      return;
+    }
+
+    if (isFlipkartCartPage()) {
+      setTier('flipkart-cart');
+      setActiveTab('checkout');
+      const rawCart = extractFlipkartCartItems();
+      setCartItems(rawCart);
+      if (rawCart.length > 0) {
+        setResolvingIngredients(true);
+        void enrichFlipkartCartItems(rawCart, tokenRef.current)
+          .then((enriched) => {
+            if (!isDemoModeRef.current) {
+              setCartItems(enriched);
+            }
+          })
+          .finally(() => {
+            setResolvingIngredients(false);
+          });
+      }
+      return;
+    }
+
+    if (isFlipkartProductPage()) {
+      setTier('flipkart');
+      const extracted = extractFlipkartProduct();
       setCartItems(extracted.item ? [extracted.item] : []);
       if (extracted.imageUrls.length > 1) {
         setSelectedImageIdx(1);
@@ -267,13 +375,34 @@ export const DrawerShell: React.FC = () => {
     }
 
     let active = true;
-    void safeStorageGet([STORAGE_KEYS.PROFILE, STORAGE_KEYS.TOKEN]).then((result) => {
+    void safeStorageGet([
+      STORAGE_KEYS.PROFILE,
+      STORAGE_KEYS.TOKEN,
+      STORAGE_KEYS.PLATFORM_CARTS,
+      STORAGE_KEYS.AI_SUMMARY_CACHE,
+    ]).then((result) => {
       if (!active) return;
       if (result?.[STORAGE_KEYS.PROFILE]) {
         setProfile(normalizeProfile(result[STORAGE_KEYS.PROFILE]));
       }
       const rawToken = result?.[STORAGE_KEYS.TOKEN];
       setToken(typeof rawToken === 'string' ? rawToken : null);
+      const rawPlatformCarts = result?.[STORAGE_KEYS.PLATFORM_CARTS] as
+        | Partial<PlatformCartsMap>
+        | undefined;
+      if (rawPlatformCarts && typeof rawPlatformCarts === 'object') {
+        setPlatformCarts({
+          store: Array.isArray(rawPlatformCarts.store) ? rawPlatformCarts.store : [],
+          amazon: Array.isArray(rawPlatformCarts.amazon) ? rawPlatformCarts.amazon : [],
+          flipkart: Array.isArray(rawPlatformCarts.flipkart) ? rawPlatformCarts.flipkart : [],
+        });
+      }
+      const rawAiCache = result?.[STORAGE_KEYS.AI_SUMMARY_CACHE] as
+        | Record<string, ProductAiSummaryResult>
+        | undefined;
+      if (rawAiCache && typeof rawAiCache === 'object') {
+        setAiSummaries(rawAiCache);
+      }
     });
 
     const removeListener = safeAddStorageChangeListener((changes, areaName) => {
@@ -284,6 +413,14 @@ export const DrawerShell: React.FC = () => {
       if (STORAGE_KEYS.TOKEN in changes) {
         const nextToken = changes[STORAGE_KEYS.TOKEN].newValue;
         setToken(typeof nextToken === 'string' ? nextToken : null);
+      }
+      if (changes[STORAGE_KEYS.PLATFORM_CARTS]?.newValue) {
+        const nextCarts = changes[STORAGE_KEYS.PLATFORM_CARTS].newValue as Partial<PlatformCartsMap>;
+        setPlatformCarts({
+          store: Array.isArray(nextCarts.store) ? nextCarts.store : [],
+          amazon: Array.isArray(nextCarts.amazon) ? nextCarts.amazon : [],
+          flipkart: Array.isArray(nextCarts.flipkart) ? nextCarts.flipkart : [],
+        });
       }
     });
 
@@ -312,11 +449,16 @@ export const DrawerShell: React.FC = () => {
         setTier('amazon-cart');
         setCartItems(rawItems);
         if (rawItems.length > 0) {
-          void enrichAmazonCartItems(rawItems).then((enriched) => {
-            if (!isDemoModeRef.current) {
-              setCartItems(enriched);
-            }
-          });
+          setResolvingIngredients(true);
+          void enrichAmazonCartItems(rawItems, tokenRef.current)
+            .then((enriched) => {
+              if (!isDemoModeRef.current) {
+                setCartItems(enriched);
+              }
+            })
+            .finally(() => {
+              setResolvingIngredients(false);
+            });
         }
       });
     }
@@ -325,6 +467,34 @@ export const DrawerShell: React.FC = () => {
       return observeAmazonVariantChanges((result) => {
         if (isDemoModeRef.current) return;
         setTier('amazon');
+        setCartItems(result.item ? [result.item] : []);
+      });
+    }
+
+    if (isFlipkartCartPage()) {
+      return observeFlipkartCartChanges((rawItems) => {
+        if (isDemoModeRef.current) return;
+        setTier('flipkart-cart');
+        setCartItems(rawItems);
+        if (rawItems.length > 0) {
+          setResolvingIngredients(true);
+          void enrichFlipkartCartItems(rawItems, tokenRef.current)
+            .then((enriched) => {
+              if (!isDemoModeRef.current) {
+                setCartItems(enriched);
+              }
+            })
+            .finally(() => {
+              setResolvingIngredients(false);
+            });
+        }
+      });
+    }
+
+    if (isFlipkartProductPage()) {
+      return observeFlipkartProductChanges((result) => {
+        if (isDemoModeRef.current) return;
+        setTier('flipkart');
         setCartItems(result.item ? [result.item] : []);
       });
     }
@@ -377,9 +547,154 @@ export const DrawerShell: React.FC = () => {
     };
   }, [cartItems, profile, token]);
 
-  // Rule A: Compulsory Best 4 fetch when an Amazon product or Amazon cart item is flagged
+  // Automatic 3-step Missing-Ingredient Resolver for Amazon/Flipkart/universal items lacking text ingredients
   useEffect(() => {
-    if (tier !== 'amazon' && tier !== 'amazon-cart') return;
+    if (isDemoModeRef.current || cartItems.length === 0) return;
+    const needsResolution = cartItems.some((item) => {
+      const attemptKey = `${item.id}:${Array.isArray(item.imageUrls) ? item.imageUrls.length : 0}`;
+      return (
+        (!item.ingredients || item.ingredients.trim().length === 0) &&
+        !resolvedAttemptedRef.current.has(attemptKey)
+      );
+    });
+    if (!needsResolution) return;
+
+    let cancelled = false;
+    setResolvingIngredients(true);
+
+    void resolveMissingCartIngredients(cartItems, token, resolvedAttemptedRef.current)
+      .then(({ updated, items }) => {
+        if (!cancelled && updated) {
+          setCartItems(items);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setResolvingIngredients(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cartItems, token]);
+
+  // Save latest platform cart into chrome.storage.local under nutrishield_platform_carts
+  useEffect(() => {
+    if (isDemoModeRef.current || !isExtensionContextValid()) return;
+    const slotKey: keyof PlatformCartsMap | null =
+      tier === 'local-store' && localStoreMode === 'cart'
+        ? 'store'
+        : tier === 'amazon-cart'
+          ? 'amazon'
+          : tier === 'flipkart-cart'
+            ? 'flipkart'
+            : null;
+
+    if (!slotKey) return;
+
+    setPlatformCarts((prev) => {
+      const next: PlatformCartsMap = {
+        ...prev,
+        [slotKey]: cartItems,
+      };
+      void safeStorageSet({ [STORAGE_KEYS.PLATFORM_CARTS]: next });
+      return next;
+    });
+  }, [cartItems, tier, localStoreMode]);
+
+  const combinedPlatformItems = useMemo(() => {
+    return [
+      ...(Array.isArray(platformCarts.store) ? platformCarts.store : []).map((i) => ({
+        ...i,
+        id: `store:${i.id}`,
+      })),
+      ...(Array.isArray(platformCarts.amazon) ? platformCarts.amazon : []).map((i) => ({
+        ...i,
+        id: `amazon:${i.id}`,
+      })),
+      ...(Array.isArray(platformCarts.flipkart) ? platformCarts.flipkart : []).map((i) => ({
+        ...i,
+        id: `flipkart:${i.id}`,
+      })),
+    ];
+  }, [platformCarts]);
+
+  // Recompute unified 3-platform checkout summary when user toggles "All 3 Platforms Combined"
+  useEffect(() => {
+    if (activeTab !== 'checkout' || checkoutScope !== 'combined') return;
+    let cancelled = false;
+
+    const runCombined = async () => {
+      if (combinedPlatformItems.length === 0) {
+        const empty: CartAuditResponse = {
+          source: 'local-fallback',
+          totalRisks: 0,
+          originalTotalInr: 0,
+          optimizedTotalInr: 0,
+          budgetDeltaPct: 0,
+          averageCleanLabelScore: 100,
+          cumulativeAlerts: [],
+          itemAudits: [],
+        };
+        setCombinedAudit(empty);
+        setCombinedCheckoutSummary(synthesizeLocalCheckoutSummary(empty));
+        return;
+      }
+
+      setCombinedLoading(true);
+      try {
+        const resAudit = await auditCartOrItem(combinedPlatformItems, profile, token);
+        if (cancelled) return;
+        setCombinedAudit(resAudit);
+        const resSummary = await fetchCheckoutSummary(resAudit, profile, token);
+        if (!cancelled) setCombinedCheckoutSummary(resSummary);
+      } finally {
+        if (!cancelled) setCombinedLoading(false);
+      }
+    };
+
+    void runCombined();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, checkoutScope, combinedPlatformItems, profile, token]);
+
+  const handleToggleAiBreakdown = useCallback(
+    async (itemAudit: CartAuditResponse['itemAudits'][number]) => {
+      const cacheKey = `${itemAudit.item.id}:${profileHash}`;
+      if (aiSummaries[cacheKey]) {
+        setAiExpanded((prev) => ({
+          ...prev,
+          [cacheKey]: !(prev[cacheKey] ?? true),
+        }));
+        return;
+      }
+
+      setAiLoadingKey(cacheKey);
+      try {
+        const summary = await fetchProductAiSummary({
+          item: itemAudit.item,
+          auditSummary: itemAudit,
+          profile,
+          token,
+        });
+        setAiSummaries((prev) => {
+          const next = { ...prev, [cacheKey]: summary };
+          void safeStorageSet({ [STORAGE_KEYS.AI_SUMMARY_CACHE]: next });
+          return next;
+        });
+        setAiExpanded((prev) => ({ ...prev, [cacheKey]: true }));
+      } finally {
+        setAiLoadingKey(null);
+      }
+    },
+    [aiSummaries, profile, profileHash, token],
+  );
+
+  // Rule A: Compulsory Best 4 fetch when an Amazon or Flipkart product/cart item is flagged
+  useEffect(() => {
+    const isAmazon = tier === 'amazon' || tier === 'amazon-cart';
+    const isFlipkart = tier === 'flipkart' || tier === 'flipkart-cart';
+    if (!isAmazon && !isFlipkart) return;
 
     const flaggedAudit = (Array.isArray(audit.itemAudits) ? audit.itemAudits : []).find(
       (entry) =>
@@ -392,7 +707,7 @@ export const DrawerShell: React.FC = () => {
       return;
     }
 
-    const searchKey = `${flaggedAudit.item.id}:${flaggedAudit.item.price_inr}:${JSON.stringify(profile)}`;
+    const searchKey = `${tier}:${flaggedAudit.item.id}:${flaggedAudit.item.price_inr}:${JSON.stringify(profile)}`;
     if (lastAmazonSearchKeyRef.current === searchKey) {
       return;
     }
@@ -401,15 +716,27 @@ export const DrawerShell: React.FC = () => {
     let cancelled = false;
     setAmazonAltLoading(true);
 
-    findAmazonAlternatives({
-      productName: flaggedAudit.item.name,
-      brand: flaggedAudit.item.brand,
-      category: flaggedAudit.item.category,
-      priceInr: flaggedAudit.item.price_inr,
-      currentAsin: flaggedAudit.item.asin || flaggedAudit.item.id,
-      profile,
-      token,
-    })
+    const finderPromise = isFlipkart
+      ? findFlipkartAlternatives({
+          productName: flaggedAudit.item.name,
+          brand: flaggedAudit.item.brand,
+          category: flaggedAudit.item.category,
+          priceInr: flaggedAudit.item.price_inr,
+          currentPid: flaggedAudit.item.pid || flaggedAudit.item.id,
+          profile,
+          token,
+        })
+      : findAmazonAlternatives({
+          productName: flaggedAudit.item.name,
+          brand: flaggedAudit.item.brand,
+          category: flaggedAudit.item.category,
+          priceInr: flaggedAudit.item.price_inr,
+          currentAsin: flaggedAudit.item.asin || flaggedAudit.item.id,
+          profile,
+          token,
+        });
+
+    finderPromise
       .then((result) => {
         if (cancelled) return;
         if (result.query) setAmazonAltQuery(result.query);
@@ -417,9 +744,13 @@ export const DrawerShell: React.FC = () => {
           ...prev,
           [flaggedAudit.item.id]: result.substitutes,
         }));
+        setCatalogFallbackMap((prev) => ({
+          ...prev,
+          [flaggedAudit.item.id]: Boolean(result.fromCatalogFallback),
+        }));
       })
       .catch((err) => {
-        console.log('[NutriShield] Amazon alternative search error:', err);
+        console.log('[NutriShield] Alternative search error:', err);
       })
       .finally(() => {
         if (!cancelled) setAmazonAltLoading(false);
@@ -438,25 +769,42 @@ export const DrawerShell: React.FC = () => {
 
       if (!nextExpanded) return;
 
-      if (tier === 'amazon' || tier === 'amazon-cart') {
+      const isAmazon = tier === 'amazon' || tier === 'amazon-cart';
+      const isFlipkart = tier === 'flipkart' || tier === 'flipkart-cart';
+
+      if (isAmazon || isFlipkart) {
         const existing = amazonSubstitutes[item.id];
         if (Array.isArray(existing) && existing.length > 0) return;
 
         setOptionalBest4Loading((prev) => ({ ...prev, [item.id]: true }));
         try {
-          const result = await findAmazonAlternatives({
-            productName: item.name,
-            brand: item.brand,
-            category: item.category,
-            priceInr: item.price_inr,
-            currentAsin: item.asin || item.id,
-            profile,
-            token,
-          });
+          const result = isFlipkart
+            ? await findFlipkartAlternatives({
+                productName: item.name,
+                brand: item.brand,
+                category: item.category,
+                priceInr: item.price_inr,
+                currentPid: item.pid || item.id,
+                profile,
+                token,
+              })
+            : await findAmazonAlternatives({
+                productName: item.name,
+                brand: item.brand,
+                category: item.category,
+                priceInr: item.price_inr,
+                currentAsin: item.asin || item.id,
+                profile,
+                token,
+              });
           if (result.query) setAmazonAltQuery(result.query);
           setAmazonSubstitutes((prev) => ({
             ...prev,
             [item.id]: result.substitutes,
+          }));
+          setCatalogFallbackMap((prev) => ({
+            ...prev,
+            [item.id]: Boolean(result.fromCatalogFallback),
           }));
         } finally {
           setOptionalBest4Loading((prev) => ({ ...prev, [item.id]: false }));
@@ -475,6 +823,12 @@ export const DrawerShell: React.FC = () => {
 
   const activeConditionPills = useMemo(() => {
     const pills: string[] = [];
+    if (profile.skin_type && profile.skin_type !== 'Normal') {
+      pills.push(`Skin: ${profile.skin_type}`);
+    }
+    if (profile.scalp_type && profile.scalp_type !== 'Normal') {
+      pills.push(`Scalp: ${profile.scalp_type}`);
+    }
     for (const item of CONDITION_LABELS) {
       if (profile[item.key] === true) {
         pills.push(item.shortLabel);
@@ -542,6 +896,8 @@ export const DrawerShell: React.FC = () => {
               qty: item.qty ?? 1,
               claims: Array.isArray(sub.claims) ? [...sub.claims] : [],
               ingredients: sub.ingredients,
+              image_url: sub.image_url,
+              product_url: sub.product_url || sub.url,
               rating: sub.rating,
               reviewCount: sub.reviewCount,
             }
@@ -582,6 +938,8 @@ export const DrawerShell: React.FC = () => {
           qty: item.qty ?? 1,
           claims: Array.isArray(found.sub.claims) ? [...found.sub.claims] : [],
           ingredients: found.sub.ingredients,
+          image_url: found.sub.image_url,
+          product_url: found.sub.product_url || found.sub.url,
           rating: found.sub.rating,
           reviewCount: found.sub.reviewCount,
         };
@@ -689,20 +1047,20 @@ export const DrawerShell: React.FC = () => {
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         aria-label="Toggle NutriShield Audit Drawer"
-        className="flex items-center gap-2.5 rounded-full border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2 text-[13px] font-semibold text-[#111827] shadow-[0_2px_10px_rgba(17,24,39,0.08)] transition-colors hover:border-[#14532D] hover:bg-[#FAF9F6] focus:outline-none"
+        className="flex items-center gap-2.5 rounded-full border border-[#E2E0D8] bg-[#FFFFFF] px-4 py-2.5 text-[14px] font-semibold text-[#0F172A] shadow-[0_2px_12px_rgba(15,23,42,0.08)] transition-colors hover:border-[#134E2A] hover:bg-[#F8F7F4] focus:outline-none"
       >
         <span
           className={`inline-block h-2.5 w-2.5 rounded-full ${
-            hasRisks ? 'bg-[#B91C1C]' : 'bg-[#14532D]'
+            hasRisks ? 'bg-[#B91C1C]' : 'bg-[#15803D]'
           }`}
           aria-hidden="true"
         />
-        <span className="tracking-[-0.01em]">NutriShield</span>
+        <span className="ns-display tracking-[-0.01em]">NutriShield</span>
         <span
-          className={`ns-mono rounded border px-2 py-0.5 text-[11px] font-semibold ${
+          className={`ns-mono rounded-md border px-2.5 py-0.5 text-[12px] font-semibold ${
             hasRisks
               ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
-              : 'border-[#14532D]/20 bg-[#F0FDF4] text-[#14532D]'
+              : 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
           }`}
         >
           {isAuditing
@@ -713,28 +1071,23 @@ export const DrawerShell: React.FC = () => {
         </span>
       </button>
 
-      {/* Slide-out right-hand drawer (400px wide) */}
+      {/* Slide-out right-hand drawer (440px wide) */}
       {isOpen && (
         <aside
           role="dialog"
           aria-label="NutriShield Audit"
-          className="fixed top-0 right-0 z-[2147483647] flex h-screen w-[400px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-[#FAF9F6] text-[#111827] shadow-[-4px_0_20px_rgba(17,24,39,0.08)]"
+          className="fixed top-0 right-0 z-[2147483647] flex h-screen w-[440px] max-w-[100vw] flex-col border-l border-[#E2E0D8] bg-[#F8F7F4] text-[#0F172A] shadow-[-4px_0_24px_rgba(15,23,42,0.08)]"
         >
           {/* Header */}
-          <header className="flex items-center justify-between border-b border-[#E5E7EB] bg-[#FFFFFF] px-4 py-3.5">
+          <header className="flex items-center justify-between border-b border-[#E2E0D8] bg-[#FFFFFF] px-5 py-4">
             <div className="min-w-0 pr-2">
               <div className="flex items-center gap-2">
-                <span
-                  className={`inline-block h-2 w-2 rounded-full ${
-                    hasRisks ? 'bg-[#B91C1C]' : 'bg-[#14532D]'
-                  }`}
-                  aria-hidden="true"
-                />
-                <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[#111827]">
+                <NutriShieldBrandMark size={24} />
+                <h1 className="ns-display text-[17px] font-extrabold tracking-[-0.01em] text-[#0F172A]">
                   NutriShield Audit
                 </h1>
               </div>
-              <p className="ns-mono mt-0.5 text-[10px] text-[#4B5563]">
+              <p className="ns-mono mt-0.5 text-[12px] text-[#475569]">
                 {TIER_BADGE_LABELS[tier]}
                 {tier === 'local-store' && localStoreMode !== 'empty'
                   ? ` (${localStoreMode})`
@@ -750,7 +1103,7 @@ export const DrawerShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleResetToLivePage}
-                  className="rounded border border-[#14532D]/30 bg-[#F0FDF4] px-2 py-1 text-[10px] font-semibold text-[#14532D] transition-colors hover:border-[#14532D]"
+                  className="rounded-md border border-[#BBF7D0] bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-semibold text-[#134E2A] transition-colors hover:border-[#134E2A]"
                 >
                   Scan Page
                 </button>
@@ -758,7 +1111,7 @@ export const DrawerShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleLoadSampleCart}
-                  className="rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2 py-1 text-[10px] font-semibold text-[#4B5563] transition-colors hover:border-[#14532D] hover:text-[#14532D]"
+                  className="rounded-md border border-[#E2E0D8] bg-[#F2EFE9] px-2.5 py-1 text-[11px] font-semibold text-[#475569] transition-colors hover:border-[#134E2A] hover:text-[#134E2A]"
                   title="Load Demo Sample Cart"
                 >
                   Sample Cart
@@ -769,7 +1122,7 @@ export const DrawerShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleClearCart}
-                  className="rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2 py-1 text-[10px] font-semibold text-[#4B5563] transition-colors hover:border-[#111827] hover:text-[#111827]"
+                  className="rounded-md border border-[#E2E0D8] bg-[#F2EFE9] px-2.5 py-1 text-[11px] font-semibold text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A]"
                 >
                   Clear
                 </button>
@@ -779,7 +1132,7 @@ export const DrawerShell: React.FC = () => {
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Close NutriShield drawer"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#E5E7EB] bg-[#FAF9F6] text-[#4B5563] transition-colors hover:border-[#111827] hover:text-[#111827]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E0D8] bg-[#F2EFE9] text-[#475569] transition-colors hover:border-[#0F172A] hover:text-[#0F172A]"
               >
                 <svg
                   width="14"
@@ -801,30 +1154,30 @@ export const DrawerShell: React.FC = () => {
           </header>
 
           {/* Active Profile Strip */}
-          <div className="border-b border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2">
+          <div className="border-b border-[#E2E0D8] bg-[#FFFFFF] px-5 py-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.04em] text-[#4B5563]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569]">
                 Active Profile
               </span>
-              <span className="ns-mono text-[10px] text-[#4B5563]">
+              <span className="ns-mono text-[12px] text-[#475569]">
                 {token ? 'Synced' : 'Local Mode'} · Avg{' '}
-                <span className="font-semibold text-[#111827]">
+                <span className="font-semibold text-[#0F172A]">
                   {audit.averageCleanLabelScore}/100
                 </span>
               </span>
             </div>
-            <div className="mt-1 flex flex-wrap gap-1">
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
               {activeConditionPills.length > 0 ? (
                 (Array.isArray(activeConditionPills) ? activeConditionPills : []).map((pill) => (
                   <span
                     key={pill}
-                    className="rounded border border-[#14532D]/20 bg-[#F0FDF4] px-1.5 py-0.5 text-[10px] font-semibold text-[#14532D]"
+                    className="rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-0.5 text-[11px] font-semibold text-[#15803D]"
                   >
                     {pill}
                   </span>
                 ))
               ) : (
-                <span className="rounded border border-[#E5E7EB] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] font-medium text-[#4B5563]">
+                <span className="rounded-md border border-[#E2E0D8] bg-[#F2EFE9] px-2 py-0.5 text-[11px] font-medium text-[#475569]">
                   Healthy Baseline
                 </span>
               )}
@@ -834,15 +1187,15 @@ export const DrawerShell: React.FC = () => {
           {/* Drawer 2-Tab Navigation */}
           <nav
             aria-label="Drawer views"
-            className="grid grid-cols-2 border-b border-[#E5E7EB] bg-[#FFFFFF] px-4"
+            className="grid grid-cols-2 border-b border-[#E2E0D8] bg-[#FFFFFF] px-5"
           >
             <button
               type="button"
               onClick={() => setActiveTab('items')}
-              className={`border-b-2 py-2 text-[11px] font-semibold transition-colors ${
+              className={`border-b-2 py-2.5 text-[13px] font-semibold transition-colors ${
                 activeTab === 'items'
-                  ? 'border-[#14532D] text-[#14532D]'
-                  : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+                  ? 'border-[#134E2A] text-[#134E2A]'
+                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
               }`}
             >
               Product &amp; Label Audit
@@ -850,10 +1203,10 @@ export const DrawerShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTab('checkout')}
-              className={`border-b-2 py-2 text-[11px] font-semibold transition-colors ${
+              className={`border-b-2 py-2.5 text-[13px] font-semibold transition-colors ${
                 activeTab === 'checkout'
-                  ? 'border-[#14532D] text-[#14532D]'
-                  : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+                  ? 'border-[#134E2A] text-[#134E2A]'
+                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
               }`}
             >
               Review Full Cart at Checkout
@@ -862,30 +1215,30 @@ export const DrawerShell: React.FC = () => {
 
           {/* Basket Financial Summary Bar */}
           {cartItems.length > 0 && (
-            <div className="grid grid-cols-3 border-b border-[#E5E7EB] bg-[#FFFFFF] divide-x divide-[#E5E7EB]">
-              <div className="px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-[0.03em] text-[#4B5563]">
+            <div className="grid grid-cols-3 border-b border-[#E2E0D8] bg-[#FFFFFF] divide-x divide-[#E2E0D8]">
+              <div className="px-4 py-2.5">
+                <div className="text-[11px] font-medium uppercase tracking-[0.03em] text-[#475569]">
                   Original Total
                 </div>
-                <div className="ns-mono mt-0.5 text-[13px] font-semibold text-[#111827]">
+                <div className="ns-mono mt-0.5 text-[15px] font-semibold text-[#0F172A]">
                   {formatInr(audit.originalTotalInr)}
                 </div>
               </div>
-              <div className="px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-[0.03em] text-[#4B5563]">
+              <div className="px-4 py-2.5">
+                <div className="text-[11px] font-medium uppercase tracking-[0.03em] text-[#475569]">
                   Optimized Total
                 </div>
-                <div className="ns-mono mt-0.5 text-[13px] font-semibold text-[#14532D]">
+                <div className="ns-mono mt-0.5 text-[15px] font-semibold text-[#15803D]">
                   {formatInr(audit.optimizedTotalInr)}
                 </div>
               </div>
-              <div className="px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-[0.03em] text-[#4B5563]">
+              <div className="px-4 py-2.5">
+                <div className="text-[11px] font-medium uppercase tracking-[0.03em] text-[#475569]">
                   Net Budget Delta
                 </div>
                 <div
-                  className={`ns-mono mt-0.5 text-[13px] font-semibold ${
-                    audit.budgetDeltaPct > 25 ? 'text-[#B91C1C]' : 'text-[#14532D]'
+                  className={`ns-mono mt-0.5 text-[15px] font-semibold ${
+                    audit.budgetDeltaPct > 25 ? 'text-[#B91C1C]' : 'text-[#15803D]'
                   }`}
                 >
                   {formatDeltaPct(audit.budgetDeltaPct)}
@@ -895,120 +1248,184 @@ export const DrawerShell: React.FC = () => {
           )}
 
           {/* Drawer Body */}
-          <div className="ns-scroll flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
+          <div className="ns-scroll flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
             {cartItems.length === 0 ? (
-              <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-[13px] font-semibold text-[#111827]">
+              <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="ns-display text-[15px] font-bold text-[#0F172A]">
                     No Storefront Products Detected
                   </h2>
-                  <span className="ns-mono rounded border border-[#14532D]/20 bg-[#F0FDF4] px-2 py-0.5 text-[10px] font-semibold text-[#14532D]">
+                  <span className="ns-mono rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-0.5 text-[11px] font-semibold text-[#15803D]">
                     STANDBY
                   </span>
                 </div>
-                <p className="mt-2 text-[12px] leading-relaxed text-[#4B5563]">
+                <p className="mt-2.5 text-[13px] leading-relaxed text-[#475569]">
                   Open a product or cart on{' '}
-                  <span className="ns-mono text-[#111827]">localhost:5173/store</span>,{' '}
-                  <span className="ns-mono text-[#111827]">amazon.in</span>, or another
+                  <span className="ns-mono text-[#0F172A]">localhost:5173/store</span>,{' '}
+                  <span className="ns-mono text-[#0F172A]">amazon.in</span>,{' '}
+                  <span className="ns-mono text-[#0F172A]">flipkart.com</span>, or another
                   e-commerce product page to audit automatically — or load the offline
                   demo sample cart.
                 </p>
-                <div className="mt-3 flex gap-2">
+                <div className="mt-3.5 flex gap-2">
                   <button
                     type="button"
                     onClick={handleResetToLivePage}
-                    className="flex-1 rounded-md border border-[#E5E7EB] bg-[#FAF9F6] px-3 py-2 text-[12px] font-semibold text-[#111827] transition-colors hover:border-[#14532D]"
+                    className="flex-1 rounded-lg border border-[#E2E0D8] bg-[#F2EFE9] px-3.5 py-2 text-[13px] font-semibold text-[#0F172A] transition-colors hover:border-[#134E2A]"
                   >
                     Rescan Page
                   </button>
                   <button
                     type="button"
                     onClick={handleLoadSampleCart}
-                    className="flex-1 rounded-md bg-[#14532D] px-3 py-2 text-[12px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
+                    className="flex-1 rounded-lg bg-[#134E2A] px-3.5 py-2 text-[13px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
                   >
                     Load Demo Sample Cart
                   </button>
                 </div>
               </section>
             ) : activeTab === 'checkout' ? (
-              /* Holistic Checkout Health Summary View */
-              <div className="space-y-3">
+              /* Holistic Checkout Health Summary View (Current Site vs All 3 Platforms) */
+              (() => {
+                const activeCheckoutSummary =
+                  checkoutScope === 'combined' && combinedCheckoutSummary
+                    ? combinedCheckoutSummary
+                    : checkoutSummary;
+                const activeCheckoutAudit =
+                  checkoutScope === 'combined' && combinedAudit ? combinedAudit : audit;
+                const checkoutItemAudits = Array.isArray(activeCheckoutAudit.itemAudits)
+                  ? activeCheckoutAudit.itemAudits
+                  : [];
+                const expectedItemCount =
+                  checkoutScope === 'combined'
+                    ? combinedPlatformItems.length
+                    : cartItems.length;
+
+                return (
+              <div className="space-y-3.5">
+                {/* Item Count & Enrichment Progress Pill */}
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#BBF7D0] bg-[#ECFDF5] px-3 py-2">
+                  <span className="ns-mono text-[12px] font-semibold text-[#134E2A]">
+                    Auditing all {checkoutItemAudits.length} of {expectedItemCount} cart{' '}
+                    {expectedItemCount === 1 ? 'item' : 'items'}
+                  </span>
+                  {(resolvingIngredients || isAuditing) && (
+                    <span className="ns-mono text-[11px] font-medium text-[#15803D]">
+                      Resolving labels...
+                    </span>
+                  )}
+                </div>
+
+                {/* Platform Scope Toggle */}
+                <div className="grid grid-cols-2 rounded-lg border border-[#E2E0D8] bg-[#F2EFE9] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutScope('current')}
+                    className={`rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                      checkoutScope === 'current'
+                        ? 'bg-[#134E2A] text-[#FFFFFF]'
+                        : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    Current Site Cart ({cartItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutScope('combined')}
+                    className={`rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                      checkoutScope === 'combined'
+                        ? 'bg-[#134E2A] text-[#FFFFFF]'
+                        : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    All 3 Platforms ({combinedPlatformItems.length})
+                  </button>
+                </div>
+
+                {combinedLoading && checkoutScope === 'combined' && (
+                  <div className="rounded-lg border border-[#E2E0D8] bg-[#FFFFFF] px-3.5 py-2.5 text-[13px] text-[#475569]">
+                    Auditing combined Store, Amazon.in &amp; Flipkart carts...
+                  </div>
+                )}
+
                 <section
-                  className={`rounded-lg border p-4 ${
-                    checkoutSummary.verdictLevel === 'high_risk'
+                  className={`rounded-xl border p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${
+                    activeCheckoutSummary.verdictLevel === 'high_risk'
                       ? 'border-[#FECACA] bg-[#FEF2F2]'
-                      : checkoutSummary.verdictLevel === 'caution'
+                      : activeCheckoutSummary.verdictLevel === 'caution'
                         ? 'border-[#FDE68A] bg-[#FFFBEB]'
-                        : 'border-[#14532D]/25 bg-[#F0FDF4]'
+                        : 'border-[#BBF7D0] bg-[#F0FDF4]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="ns-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[#4B5563]">
-                      Checkout Health Summary
+                    <span className="ns-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[#475569]">
+                      {checkoutScope === 'combined'
+                        ? 'Unified 3-Platform Checkout Summary'
+                        : 'Checkout Health Summary'}
                     </span>
-                    <span className="ns-mono text-[10px] text-[#4B5563]">
-                      {checkoutSummary.source === 'backend' ? 'API' : 'Local Synthesis'}
+                    <span className="ns-mono text-[11px] text-[#475569]">
+                      {activeCheckoutSummary.source === 'backend' ? 'API' : 'Local Synthesis'}
                     </span>
                   </div>
 
                   <h2
-                    className={`mt-1.5 text-[14px] font-semibold ${
-                      checkoutSummary.verdictLevel === 'high_risk'
+                    className={`ns-display mt-1.5 text-[16px] font-bold ${
+                      activeCheckoutSummary.verdictLevel === 'high_risk'
                         ? 'text-[#B91C1C]'
-                        : checkoutSummary.verdictLevel === 'caution'
+                        : activeCheckoutSummary.verdictLevel === 'caution'
                           ? 'text-[#B45309]'
-                          : 'text-[#14532D]'
+                          : 'text-[#15803D]'
                     }`}
                   >
-                    {checkoutSummary.verdictLabel}
+                    {activeCheckoutSummary.verdictLabel}
                   </h2>
 
-                  <p className="mt-2 text-[12px] leading-relaxed text-[#111827]">
-                    {checkoutSummary.summaryText}
+                  <p className="mt-2 text-[13px] leading-relaxed text-[#0F172A]">
+                    {activeCheckoutSummary.summaryText}
                   </p>
                 </section>
 
                 {/* Health Score & Financial Lift Card */}
-                <section className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5 space-y-2.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#4B5563]">
+                <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+                  <div className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[#475569]">
                     Basket Clean-Label Projection
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded border border-[#E5E7EB] bg-[#FAF9F6] p-2.5">
-                      <div className="text-[10px] text-[#4B5563]">Current Avg Score</div>
-                      <div className="ns-mono mt-0.5 text-[15px] font-semibold text-[#111827]">
-                        {checkoutSummary.currentAvgScore}/100
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] p-3">
+                      <div className="text-[12px] text-[#475569]">Current Avg Score</div>
+                      <div className="ns-mono mt-0.5 text-[16px] font-semibold text-[#0F172A]">
+                        {activeCheckoutSummary.currentAvgScore}/100
                       </div>
                     </div>
-                    <div className="rounded border border-[#14532D]/20 bg-[#F0FDF4] p-2.5">
-                      <div className="text-[10px] text-[#14532D]">With Best 4 Swaps</div>
-                      <div className="ns-mono mt-0.5 text-[15px] font-semibold text-[#14532D]">
-                        {checkoutSummary.projectedAvgScore}/100
+                    <div className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] p-3">
+                      <div className="text-[12px] text-[#15803D]">With Best 4 Swaps</div>
+                      <div className="ns-mono mt-0.5 text-[16px] font-semibold text-[#15803D]">
+                        {activeCheckoutSummary.projectedAvgScore}/100
                       </div>
                     </div>
                   </div>
-                  <p className="text-[11px] leading-snug text-[#4B5563]">
-                    {checkoutSummary.cumulativeLoadSummary}
+                  <p className="text-[13px] leading-snug text-[#475569]">
+                    {activeCheckoutSummary.cumulativeLoadSummary}
                   </p>
                 </section>
 
                 {/* International Bans in Basket */}
-                {(Array.isArray(checkoutSummary.bannedAdditivesFound)
-                  ? checkoutSummary.bannedAdditivesFound
+                {(Array.isArray(activeCheckoutSummary.bannedAdditivesFound)
+                  ? activeCheckoutSummary.bannedAdditivesFound
                   : []
                 ).length > 0 && (
-                  <section className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-3.5">
-                    <div className="ns-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-[#B91C1C]">
+                  <section className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4">
+                    <div className="ns-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#B91C1C]">
                       BANNED IN EU / US RESTRICTED IN BASKET
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {(Array.isArray(checkoutSummary.bannedAdditivesFound)
-                        ? checkoutSummary.bannedAdditivesFound
+                      {(Array.isArray(activeCheckoutSummary.bannedAdditivesFound)
+                        ? activeCheckoutSummary.bannedAdditivesFound
                         : []
                       ).map((banLabel) => (
                         <span
                           key={banLabel}
-                          className="ns-mono rounded border border-[#FECACA] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#B91C1C]"
+                          className="ns-mono rounded-md border border-[#FECACA] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold text-[#B91C1C]"
                         >
                           {banLabel}
                         </span>
@@ -1018,17 +1435,17 @@ export const DrawerShell: React.FC = () => {
                 )}
 
                 {/* Brand Honesty & Label Integrity Issues */}
-                {(Array.isArray(checkoutSummary.brandHonestyIssues)
-                  ? checkoutSummary.brandHonestyIssues
+                {(Array.isArray(activeCheckoutSummary.brandHonestyIssues)
+                  ? activeCheckoutSummary.brandHonestyIssues
                   : []
                 ).length > 0 && (
-                  <section className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3.5">
-                    <div className="ns-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-[#B45309]">
+                  <section className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4">
+                    <div className="ns-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#B45309]">
                       Brand Honesty &amp; Formulation Flags
                     </div>
-                    <ul className="mt-1.5 space-y-1 text-[11px] text-[#111827]">
-                      {(Array.isArray(checkoutSummary.brandHonestyIssues)
-                        ? checkoutSummary.brandHonestyIssues
+                    <ul className="mt-2 space-y-1.5 text-[13px] text-[#0F172A]">
+                      {(Array.isArray(activeCheckoutSummary.brandHonestyIssues)
+                        ? activeCheckoutSummary.brandHonestyIssues
                         : []
                       ).map((issue, idx) => (
                         <li key={`${issue}-${idx}`} className="leading-snug">
@@ -1039,28 +1456,122 @@ export const DrawerShell: React.FC = () => {
                   </section>
                 )}
 
-                {/* Quick Action to Apply Best 4 Swaps on Storefront / Demo */}
-                {checkoutSummary.swappableCount > 0 &&
+                {/* Quick Action to Apply Best 4 Swaps on Current Site */}
+                {checkoutScope === 'current' &&
+                  activeCheckoutSummary.swappableCount > 0 &&
                   tier !== 'amazon' &&
-                  tier !== 'amazon-cart' && (
+                  tier !== 'amazon-cart' &&
+                  tier !== 'flipkart' &&
+                  tier !== 'flipkart-cart' && (
                   <button
                     type="button"
                     onClick={handleApplyAllRecommendedSwaps}
-                    className="w-full rounded-md bg-[#14532D] px-3.5 py-2.5 text-[12px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
+                    className="w-full rounded-lg bg-[#134E2A] px-4 py-2.5 text-[14px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
                   >
-                    Apply All #1 Best 4 Swaps ({checkoutSummary.swappableCount}{' '}
-                    {checkoutSummary.swappableCount === 1 ? 'Item' : 'Items'})
+                    Apply All #1 Best 4 Swaps ({activeCheckoutSummary.swappableCount}{' '}
+                    {activeCheckoutSummary.swappableCount === 1 ? 'Item' : 'Items'})
                   </button>
+                )}
+
+                {checkoutScope === 'combined' && (activeCheckoutAudit.itemAudits ?? []).length > 0 && (
+                  <div className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-3.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569]">
+                      Saved Platform Carts Breakdown
+                    </div>
+                    <div className="ns-mono flex flex-wrap gap-2.5 text-[12px] text-[#0F172A]">
+                      <span>Store: {(platformCarts.store ?? []).length}</span>
+                      <span>· Amazon.in: {(platformCarts.amazon ?? []).length}</span>
+                      <span>· Flipkart: {(platformCarts.flipkart ?? []).length}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Per-Item Verdicts Inside Checkout Tab */}
+                {checkoutItemAudits.length > 0 && (
+                  <section className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-3.5 space-y-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[#475569]">
+                        All Cart Item Verdicts ({checkoutItemAudits.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('items')}
+                        className="ns-mono text-[11px] font-semibold text-[#134E2A] hover:underline"
+                      >
+                        Full Breakdown →
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {(Array.isArray(checkoutItemAudits) ? checkoutItemAudits : []).map((entry) => {
+                        const riskCount =
+                          (Array.isArray(entry.riskFlags) ? entry.riskFlags.length : 0) +
+                          (Array.isArray(entry.regulatoryAlerts)
+                            ? entry.regulatoryAlerts.filter((r) => r.banLevel === 'banned_restricted')
+                                .length
+                            : 0) +
+                          (Array.isArray(entry.greenwashingAlerts)
+                            ? entry.greenwashingAlerts.length
+                            : 0);
+                        const hasIng = Boolean(
+                          entry.item.ingredients && entry.item.ingredients.trim().length > 0,
+                        );
+
+                        return (
+                          <div
+                            key={entry.item.id}
+                            className="flex items-center gap-2.5 rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] p-2.5"
+                          >
+                            <ProductThumb src={entry.item.image_url} alt={entry.item.name} />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#0F172A]">
+                                {entry.item.name}
+                              </div>
+                              <div className="ns-mono mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#475569]">
+                                <span>
+                                  {entry.item.price_inr > 0
+                                    ? formatInr(entry.item.price_inr)
+                                    : 'Price N/A'}
+                                  {(entry.item.qty ?? 1) > 1 ? ` × ${entry.item.qty}` : ''}
+                                </span>
+                                <span>·</span>
+                                <span
+                                  className={`font-semibold ${
+                                    riskCount > 0 ? 'text-[#B91C1C]' : 'text-[#15803D]'
+                                  }`}
+                                >
+                                  {riskCount > 0
+                                    ? `${riskCount} ${riskCount === 1 ? 'Flag' : 'Flags'}`
+                                    : hasIng
+                                      ? 'Clean Label'
+                                      : 'Resolving Label...'}
+                                </span>
+                              </div>
+                            </div>
+                            <span
+                              className={`ns-mono shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${getScoreBadgeClasses(
+                                entry.cleanLabelScore,
+                              )}`}
+                            >
+                              {entry.cleanLabelScore}/100
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
                 )}
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('items')}
-                  className="w-full rounded-md border border-[#E5E7EB] bg-[#FFFFFF] px-3.5 py-2 text-[12px] font-semibold text-[#111827] transition-colors hover:border-[#14532D]"
+                  className="w-full rounded-lg border border-[#E2E0D8] bg-[#FFFFFF] px-4 py-2.5 text-[14px] font-semibold text-[#0F172A] transition-colors hover:border-[#134E2A]"
                 >
                   Inspect Itemized Audit &amp; Best 4 Breakdown
                 </button>
               </div>
+                );
+              })()
             ) : (
               /* Itemized Audit Tab */
               <>
@@ -1069,7 +1580,7 @@ export const DrawerShell: React.FC = () => {
                   (cum) => (
                     <section
                       key={cum.additiveClass}
-                      className={`rounded-lg border p-3.5 ${
+                      className={`rounded-xl border p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${
                         cum.severity === 'high'
                           ? 'border-[#FECACA] bg-[#FEF2F2]'
                           : 'border-[#FDE68A] bg-[#FFFBEB]'
@@ -1077,14 +1588,14 @@ export const DrawerShell: React.FC = () => {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span
-                          className={`ns-mono text-[10px] font-semibold uppercase tracking-[0.04em] ${
+                          className={`ns-mono text-[11px] font-semibold uppercase tracking-[0.04em] ${
                             cum.severity === 'high' ? 'text-[#B91C1C]' : 'text-[#B45309]'
                           }`}
                         >
                           Cumulative Additive Warning · {cum.itemCount} Items
                         </span>
                         <span
-                          className={`ns-mono rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                          className={`ns-mono rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase ${
                             cum.severity === 'high'
                               ? 'border-[#FECACA] bg-[#FFFFFF] text-[#B91C1C]'
                               : 'border-[#FDE68A] bg-[#FFFFFF] text-[#B45309]'
@@ -1093,15 +1604,15 @@ export const DrawerShell: React.FC = () => {
                           {cum.severity}
                         </span>
                       </div>
-                      <p className="mt-1.5 text-[12px] font-medium leading-snug text-[#111827]">
+                      <p className="mt-2 text-[13px] font-medium leading-snug text-[#0F172A]">
                         {cum.rationale}
                       </p>
                       {(Array.isArray(cum.itemNames) ? cum.itemNames : []).length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {(Array.isArray(cum.itemNames) ? cum.itemNames : []).map((name) => (
                             <span
                               key={name}
-                              className="rounded border border-[#E5E7EB] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] text-[#4B5563]"
+                              className="rounded-md border border-[#E2E0D8] bg-[#FFFFFF] px-2 py-0.5 text-[12px] text-[#475569]"
                             >
                               {name}
                             </span>
@@ -1140,7 +1651,11 @@ export const DrawerShell: React.FC = () => {
                     : [];
 
                   const best4List =
-                    (tier === 'amazon' || tier === 'amazon-cart') && liveAmazonSubs.length > 0
+                    (tier === 'amazon' ||
+                      tier === 'amazon-cart' ||
+                      tier === 'flipkart' ||
+                      tier === 'flipkart-cart') &&
+                    liveAmazonSubs.length > 0
                       ? liveAmazonSubs
                       : localSubs.length > 0
                         ? localSubs
@@ -1155,25 +1670,25 @@ export const DrawerShell: React.FC = () => {
                   return (
                     <section
                       key={item.id}
-                      className="rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-3.5 space-y-2.5"
+                      className="rounded-xl border border-[#E2E0D8] bg-[#FFFFFF] p-4 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
                     >
                       {/* Product Header */}
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-medium uppercase tracking-[0.04em] text-[#4B5563]">
+                            <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#475569]">
                               {item.category}
                             </span>
                             {item.qty && item.qty > 1 && (
-                              <span className="ns-mono rounded border border-[#E5E7EB] bg-[#FAF9F6] px-1 text-[10px] text-[#4B5563]">
+                              <span className="ns-mono rounded border border-[#E2E0D8] bg-[#F2EFE9] px-1.5 text-[11px] text-[#475569]">
                                 x{item.qty}
                               </span>
                             )}
                             {typeof item.rating === 'number' && item.rating > 0 && (
-                              <span className="ns-mono inline-flex items-center gap-0.5 text-[10px] text-[#4B5563]">
+                              <span className="ns-mono inline-flex items-center gap-0.5 text-[12px] text-[#475569]">
                                 <svg
-                                  width="10"
-                                  height="10"
+                                  width="11"
+                                  height="11"
                                   viewBox="0 0 12 12"
                                   fill="#B45309"
                                   xmlns="http://www.w3.org/2000/svg"
@@ -1185,25 +1700,25 @@ export const DrawerShell: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <h2 className="mt-0.5 text-[13px] font-semibold leading-snug text-[#111827]">
+                          <h2 className="mt-1 text-[15px] font-semibold leading-snug text-[#0F172A]">
                             {item.name}
                           </h2>
                           {item.brand && (
-                            <div className="text-[11px] text-[#4B5563]">{item.brand}</div>
+                            <div className="text-[13px] text-[#475569]">{item.brand}</div>
                           )}
                         </div>
 
-                        <div className="flex shrink-0 flex-col items-end gap-1">
-                          <span className="ns-mono text-[13px] font-semibold text-[#111827]">
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <span className="ns-mono text-[15px] font-semibold text-[#0F172A]">
                             {formatInr(item.price_inr)}
                           </span>
                           <span
-                            className={`ns-mono rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                            className={`ns-mono rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase ${
                               overallSeverity === 'high'
                                 ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
                                 : overallSeverity === 'moderate'
                                   ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
-                                  : 'border-[#14532D]/20 bg-[#F0FDF4] text-[#14532D]'
+                                  : 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
                             }`}
                           >
                             {overallSeverity === 'high'
@@ -1216,9 +1731,9 @@ export const DrawerShell: React.FC = () => {
                       </div>
 
                       {/* Clean-Label Score & Conditional Independent Lab-Test Badge */}
-                      <div className="flex flex-wrap items-center gap-1.5 border-y border-[#E5E7EB] py-2">
+                      <div className="flex flex-wrap items-center gap-1.5 border-y border-[#E2E0D8] py-2.5">
                         <span
-                          className={`ns-mono rounded border px-2 py-0.5 text-[10px] font-semibold ${getScoreBadgeClasses(
+                          className={`ns-mono rounded-md border px-2.5 py-0.5 text-[12px] font-semibold ${getScoreBadgeClasses(
                             cleanLabelScore,
                           )}`}
                         >
@@ -1227,14 +1742,34 @@ export const DrawerShell: React.FC = () => {
                         {labReport && (
                           <span
                             title={`Verified via ${labReport.reportSource} (${labReport.verifiedMetrics.join(', ')})`}
-                            className="ns-mono rounded border border-[#14532D]/25 bg-[#F0FDF4] px-2 py-0.5 text-[10px] font-semibold text-[#14532D]"
+                            className="ns-mono rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D]"
                           >
                             INDEPENDENT LAB-TESTED
                           </span>
                         )}
+                        {item.ingredientSource === 'gallery_ocr' && (
+                          <span className="ns-mono rounded-md border border-[#BBF7D0] bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-medium text-[#134E2A]">
+                            Ingredients via Back-of-Pack OCR
+                          </span>
+                        )}
+                        {item.ingredientSource === 'open_food_facts' && (
+                          <span className="ns-mono rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#B45309]">
+                            Ingredients via Open Food Facts — Verify Pack
+                          </span>
+                        )}
+                        {item.ingredientSource === 'nutrishield_catalog' && (
+                          <span className="ns-mono rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2 py-0.5 text-[11px] font-medium text-[#15803D]">
+                            Ingredients Matched via NutriShield Index
+                          </span>
+                        )}
                       </div>
+                      {resolvingIngredients && missingIngredients && (
+                        <div className="rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3 py-2 text-[12px] text-[#475569]">
+                          Resolving missing ingredients via catalog, gallery OCR, and Open Food Facts...
+                        </div>
+                      )}
                       {labReport && (
-                        <div className="text-[10px] text-[#14532D]">
+                        <div className="text-[12px] text-[#15803D]">
                           Verified via {labReport.reportSource} ·{' '}
                           {(Array.isArray(labReport.verifiedMetrics)
                             ? labReport.verifiedMetrics
@@ -1245,23 +1780,23 @@ export const DrawerShell: React.FC = () => {
 
                       {/* Missing Ingredients OCR Image Fallback */}
                       {missingIngredients && itemImages.length > 0 && (
-                        <div className="rounded border border-[#FDE68A] bg-[#FFFBEB] p-2.5 space-y-2">
-                          <div className="text-[11px] font-medium text-[#B45309]">
+                        <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3 space-y-2.5">
+                          <div className="text-[13px] font-medium text-[#B45309]">
                             Text ingredients not listed in product table. Scan a back-of-pack
                             photo to audit hidden additives:
                           </div>
 
                           {itemImages.length > 1 && (
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap gap-1.5">
                               {(Array.isArray(itemImages) ? itemImages : []).map((url, idx) => (
                                 <button
                                   key={url}
                                   type="button"
                                   onClick={() => setSelectedImageIdx(idx)}
-                                  className={`ns-mono rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                  className={`ns-mono rounded-md border px-2 py-0.5 text-[11px] font-medium ${
                                     selectedImageIdx === idx
-                                      ? 'border-[#14532D] bg-[#F0FDF4] text-[#14532D]'
-                                      : 'border-[#E5E7EB] bg-[#FFFFFF] text-[#4B5563]'
+                                      ? 'border-[#134E2A] bg-[#ECFDF5] text-[#134E2A]'
+                                      : 'border-[#E2E0D8] bg-[#FFFFFF] text-[#475569]'
                                   }`}
                                 >
                                   Img {idx + 1}
@@ -1274,7 +1809,7 @@ export const DrawerShell: React.FC = () => {
                             type="button"
                             disabled={ocrRunning}
                             onClick={() => void handleExtractImageOcr(item)}
-                            className="w-full rounded bg-[#14532D] px-3 py-1.5 text-[11px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534] disabled:opacity-60"
+                            className="w-full rounded-lg bg-[#134E2A] px-3.5 py-2 text-[13px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534] disabled:opacity-60"
                           >
                             {ocrRunning
                               ? 'Extracting Ingredients via OCR...'
@@ -1282,18 +1817,18 @@ export const DrawerShell: React.FC = () => {
                           </button>
 
                           {ocrStatusMsg && (
-                            <div className="text-[10px] text-[#4B5563]">{ocrStatusMsg}</div>
+                            <div className="text-[12px] text-[#475569]">{ocrStatusMsg}</div>
                           )}
                         </div>
                       )}
 
                       {/* International Regulatory Bans & Clean-Label Scrutiny */}
                       {safeRegAlerts.length > 0 && (
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           {(Array.isArray(safeRegAlerts) ? safeRegAlerts : []).map((reg) => (
                             <div
                               key={reg.id}
-                              className={`rounded border p-2.5 ${
+                              className={`rounded-lg border p-3 ${
                                 reg.banLevel === 'banned_restricted'
                                   ? 'border-[#FECACA] bg-[#FEF2F2]'
                                   : 'border-[#FDE68A] bg-[#FFFBEB]'
@@ -1301,7 +1836,7 @@ export const DrawerShell: React.FC = () => {
                             >
                               <div className="flex flex-wrap items-center justify-between gap-1.5">
                                 <span
-                                  className={`ns-mono rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                                  className={`ns-mono rounded border px-2 py-0.5 text-[11px] font-semibold uppercase ${
                                     reg.banLevel === 'banned_restricted'
                                       ? 'border-[#FECACA] bg-[#FFFFFF] text-[#B91C1C]'
                                       : 'border-[#FDE68A] bg-[#FFFFFF] text-[#B45309]'
@@ -1310,7 +1845,7 @@ export const DrawerShell: React.FC = () => {
                                   {reg.badgeText}
                                 </span>
                                 <span
-                                  className={`ns-mono text-[10px] font-semibold ${
+                                  className={`ns-mono text-[12px] font-semibold ${
                                     reg.banLevel === 'banned_restricted'
                                       ? 'text-[#B91C1C]'
                                       : 'text-[#B45309]'
@@ -1319,13 +1854,13 @@ export const DrawerShell: React.FC = () => {
                                   {reg.canonicalName} ({reg.codeLabel})
                                 </span>
                               </div>
-                              <div className="ns-mono mt-1 text-[10px] font-medium text-[#4B5563]">
+                              <div className="ns-mono mt-1.5 text-[12px] font-medium text-[#475569]">
                                 Jurisdictions:{' '}
                                 {(Array.isArray(reg.jurisdictions) ? reg.jurisdictions : []).join(
                                   ', ',
                                 )}
                               </div>
-                              <p className="mt-1 text-[11px] leading-snug text-[#111827]">
+                              <p className="mt-1.5 text-[13px] leading-snug text-[#0F172A]">
                                 {reg.rationale}
                               </p>
                             </div>
@@ -1335,11 +1870,11 @@ export const DrawerShell: React.FC = () => {
 
                       {/* Biological Risk Flags */}
                       {safeFlags.length > 0 && (
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           {(Array.isArray(safeFlags) ? safeFlags : []).map((flag, idx) => (
                             <div
                               key={`${flag.compound}-${idx}`}
-                              className={`rounded border p-2.5 ${
+                              className={`rounded-lg border p-3 ${
                                 flag.severity === 'high'
                                   ? 'border-[#FECACA] bg-[#FEF2F2]'
                                   : 'border-[#FDE68A] bg-[#FFFBEB]'
@@ -1347,7 +1882,7 @@ export const DrawerShell: React.FC = () => {
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span
-                                  className={`ns-mono text-[11px] font-semibold ${
+                                  className={`ns-mono text-[13px] font-semibold ${
                                     flag.severity === 'high'
                                       ? 'text-[#B91C1C]'
                                       : 'text-[#B45309]'
@@ -1356,7 +1891,7 @@ export const DrawerShell: React.FC = () => {
                                   {flag.compound}
                                 </span>
                                 <span
-                                  className={`ns-mono text-[10px] font-semibold uppercase ${
+                                  className={`ns-mono text-[11px] font-semibold uppercase ${
                                     flag.severity === 'high'
                                       ? 'text-[#B91C1C]'
                                       : 'text-[#B45309]'
@@ -1365,7 +1900,7 @@ export const DrawerShell: React.FC = () => {
                                   {flag.severity}
                                 </span>
                               </div>
-                              <p className="mt-1 text-[11px] leading-snug text-[#111827]">
+                              <p className="mt-1.5 text-[13px] leading-snug text-[#0F172A]">
                                 {flag.rationale}
                               </p>
                             </div>
@@ -1375,22 +1910,22 @@ export const DrawerShell: React.FC = () => {
 
                       {/* Deceptive Claim Alerts */}
                       {safeGreenwashing.length > 0 && (
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           {(Array.isArray(safeGreenwashing) ? safeGreenwashing : []).map(
                             (gw, idx) => (
                               <div
                                 key={`${gw.claim}-${idx}`}
-                                className="rounded border border-[#FECACA] bg-[#FEF2F2] p-2.5"
+                                className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-3"
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[11px] font-semibold text-[#B91C1C]">
+                                  <span className="text-[13px] font-semibold text-[#B91C1C]">
                                     Deceptive Claim: {gw.claim}
                                   </span>
-                                  <span className="ns-mono text-[10px] font-medium text-[#B91C1C]">
+                                  <span className="ns-mono text-[12px] font-medium text-[#B91C1C]">
                                     {gw.contradictedBy}
                                   </span>
                                 </div>
-                                <p className="mt-1 text-[11px] leading-snug text-[#111827]">
+                                <p className="mt-1.5 text-[13px] leading-snug text-[#0F172A]">
                                   {gw.rationale}
                                 </p>
                               </div>
@@ -1399,16 +1934,73 @@ export const DrawerShell: React.FC = () => {
                         </div>
                       )}
 
+                      {/* Optional Click-Only AI Product Breakdown */}
+                      {!missingIngredients && (() => {
+                        const aiKey = `${item.id}:${profileHash}`;
+                        const aiData = aiSummaries[aiKey];
+                        const isAiLoading = aiLoadingKey === aiKey;
+                        const isAiOpen = Boolean(aiExpanded[aiKey]);
+
+                        return (
+                          <div className="space-y-2.5">
+                            <button
+                              type="button"
+                              disabled={isAiLoading}
+                              onClick={() => void handleToggleAiBreakdown(itemAudit)}
+                              className="ns-display w-full rounded-lg border border-[#134E2A] bg-[#F8F7F4] px-3 py-2 text-[13px] font-semibold text-[#134E2A] transition-colors hover:bg-[#ECFDF5] disabled:opacity-60"
+                            >
+                              {isAiLoading
+                                ? 'Analyzing formulation...'
+                                : aiData
+                                  ? isAiOpen
+                                    ? 'Hide AI Product Breakdown'
+                                    : 'Show AI Product Breakdown'
+                                  : 'Get AI Product Breakdown'}
+                            </button>
+
+                            {aiData && isAiOpen && (
+                              <div className="rounded-lg border border-[#BBF7D0] bg-[#F8F7F4] p-3.5 space-y-2 text-[13px]">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="ns-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#134E2A]">
+                                    AI Product Breakdown
+                                  </span>
+                                  <span className="ns-mono text-[11px] text-[#475569]">
+                                    {aiData.source}
+                                  </span>
+                                </div>
+                                <div className="font-semibold leading-snug text-[#0F172A]">
+                                  {aiData.headline}
+                                </div>
+                                <div>
+                                  <span className="font-semibold text-[#0F172A]">What&apos;s Inside: </span>
+                                  <span className="text-[#475569]">{aiData.plain_english_breakdown}</span>
+                                </div>
+                                <div>
+                                  <span className="font-semibold text-[#0F172A]">Profile Fit: </span>
+                                  <span className="text-[#475569]">{aiData.profile_fit}</span>
+                                </div>
+                                <div>
+                                  <span className="font-semibold text-[#0F172A]">
+                                    Marketing vs. Reality:{' '}
+                                  </span>
+                                  <span className="text-[#475569]">{aiData.marketing_vs_reality}</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {/* Rule B: Safe / Passing Product Card + Optional "View Similar Best 4 Products" */}
                       {!isFlagged && !missingIngredients && (
-                        <div className="rounded border border-[#14532D]/20 bg-[#F0FDF4] p-2.5 space-y-2">
-                          <div className="text-[11px] font-semibold text-[#14532D]">
+                        <div className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] p-3 space-y-2">
+                          <div className="text-[13px] font-semibold text-[#15803D]">
                             Passes All Safety &amp; Clean-Label Checks
                           </div>
                           <button
                             type="button"
                             onClick={() => void handleToggleSafeBest4(item)}
-                            className="w-full rounded border border-[#14532D]/30 bg-[#FFFFFF] px-2.5 py-1.5 text-[11px] font-semibold text-[#14532D] transition-colors hover:border-[#14532D]"
+                            className="w-full rounded-lg border border-[#BBF7D0] bg-[#FFFFFF] px-3 py-2 text-[13px] font-semibold text-[#134E2A] transition-colors hover:border-[#134E2A]"
                           >
                             {isSafeExpanded
                               ? 'Hide Similar Best 4 Products'
@@ -1417,12 +2009,15 @@ export const DrawerShell: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Live Amazon Search Loading Status */}
-                      {(((tier === 'amazon' || tier === 'amazon-cart') &&
+                      {/* Live External Search Loading Status */}
+                      {(((tier === 'amazon' ||
+                        tier === 'amazon-cart' ||
+                        tier === 'flipkart' ||
+                        tier === 'flipkart-cart') &&
                         isFlagged &&
                         amazonAltLoading) ||
                         isSafeOptLoading) && (
-                        <div className="rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2.5 py-2 text-[11px] text-[#4B5563]">
+                        <div className="rounded-lg border border-[#E2E0D8] bg-[#F8F7F4] px-3 py-2.5 text-[13px] text-[#475569]">
                           Ranking Best 4 clean alternatives (±25%) by Clean-Label Score, lab
                           reports, and rating...
                         </div>
@@ -1430,22 +2025,33 @@ export const DrawerShell: React.FC = () => {
 
                       {/* Rule A (Compulsory on Flagged) or Rule B (Optional Expanded) Best 4 Alternatives */}
                       {(isFlagged || isSafeExpanded) && best4List.length > 0 && (
-                        <div className="border-t border-[#E5E7EB] pt-2.5">
+                        <div className="border-t border-[#E2E0D8] pt-3">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold text-[#111827]">
+                            <span className="text-[13px] font-semibold text-[#0F172A]">
                               Best 4 Clean Alternatives (±25%)
                             </span>
-                            <span className="ns-mono text-[10px] font-medium text-[#14532D]">
+                            <span className="ns-mono text-[12px] font-medium text-[#15803D]">
                               Top {best4List.length} Ranked
                             </span>
                           </div>
-                          {(tier === 'amazon' || tier === 'amazon-cart') && amazonAltQuery && (
-                            <div className="ns-mono mt-0.5 truncate text-[10px] text-[#4B5563]">
+                          {(tier === 'amazon' ||
+                            tier === 'amazon-cart' ||
+                            tier === 'flipkart' ||
+                            tier === 'flipkart-cart') &&
+                            amazonAltQuery && (
+                            <div className="ns-mono mt-1 truncate text-[12px] text-[#475569]">
                               Query: &quot;{amazonAltQuery}&quot;
                             </div>
                           )}
+                          {catalogFallbackMap[item.id] && (
+                            <div className="mt-1.5">
+                              <span className="ns-mono inline-block rounded-md border border-[#BBF7D0] bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-medium text-[#134E2A]">
+                                Best 4 from NutriShield Verified Catalog
+                              </span>
+                            </div>
+                          )}
 
-                          <div className="mt-2 space-y-2">
+                          <div className="mt-2.5 space-y-2.5">
                             {(Array.isArray(best4List) ? best4List : []).map((sub, idx) => {
                               const targetUrl =
                                 sub.product_url ||
@@ -1455,15 +2061,15 @@ export const DrawerShell: React.FC = () => {
                               return (
                                 <div
                                   key={sub.id}
-                                  className="rounded-md border border-[#E5E7EB] bg-[#FFFFFF] p-2.5 transition-colors hover:border-[#14532D] space-y-2"
+                                  className="rounded-lg border border-[#E2E0D8] bg-[#FFFFFF] p-3 transition-colors hover:border-[#134E2A] space-y-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
                                 >
-                                  <div className="flex items-start gap-2.5">
+                                  <div className="flex items-start gap-3">
                                     {/* Clickable Product Thumbnail */}
                                     <button
                                       type="button"
                                       onClick={() => handleOpenAlternativeProduct(sub)}
                                       title={sub.name}
-                                      className="shrink-0 rounded focus:outline-none"
+                                      className="shrink-0 rounded-lg focus:outline-none"
                                     >
                                       <ProductThumb src={sub.image_url} alt={sub.name} />
                                     </button>
@@ -1477,18 +2083,18 @@ export const DrawerShell: React.FC = () => {
                                           className="min-w-0 text-left focus:outline-none group"
                                         >
                                           <div className="flex items-start gap-1.5">
-                                            <span className="ns-mono mt-0.5 shrink-0 rounded bg-[#14532D] px-1.5 py-0.5 text-[9px] font-semibold text-[#FFFFFF]">
+                                            <span className="ns-mono mt-0.5 shrink-0 rounded bg-[#134E2A] px-1.5 py-0.5 text-[11px] font-semibold text-[#FFFFFF]">
                                               #{idx + 1}
                                             </span>
-                                            <span className="line-clamp-2 text-[11px] font-semibold leading-snug text-[#111827] group-hover:text-[#14532D] group-hover:underline">
+                                            <span className="line-clamp-2 text-[14px] font-semibold leading-snug text-[#0F172A] group-hover:text-[#134E2A] group-hover:underline">
                                               {sub.name}
                                             </span>
                                           </div>
                                         </button>
                                       </div>
 
-                                      <div className="ns-mono mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#4B5563]">
-                                        <span className="font-semibold text-[#111827]">
+                                      <div className="ns-mono mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#475569]">
+                                        <span className="text-[14px] font-semibold text-[#0F172A]">
                                           {formatInr(sub.price_inr)}
                                         </span>
                                         {item.price_inr > 0 && (
@@ -1496,24 +2102,24 @@ export const DrawerShell: React.FC = () => {
                                             className={
                                               Math.abs(sub.price_delta_pct) > 25
                                                 ? 'text-[#B45309]'
-                                                : 'text-[#14532D]'
+                                                : 'text-[#15803D]'
                                             }
                                           >
                                             {formatDeltaPct(sub.price_delta_pct)}
                                           </span>
                                         )}
                                         <span
-                                          className={`rounded border px-1 py-0.2 text-[9px] font-semibold ${getScoreBadgeClasses(
+                                          className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${getScoreBadgeClasses(
                                             sub.cleanLabelScore,
                                           )}`}
                                         >
                                           {sub.cleanLabelScore}/100
                                         </span>
                                         {typeof sub.rating === 'number' && sub.rating > 0 && (
-                                          <span className="inline-flex items-center gap-0.5 text-[10px] text-[#111827]">
+                                          <span className="inline-flex items-center gap-0.5 text-[12px] text-[#0F172A]">
                                             <svg
-                                              width="9"
-                                              height="9"
+                                              width="11"
+                                              height="11"
                                               viewBox="0 0 12 12"
                                               fill="#B45309"
                                               xmlns="http://www.w3.org/2000/svg"
@@ -1527,7 +2133,7 @@ export const DrawerShell: React.FC = () => {
                                         {sub.labReport && (
                                           <span
                                             title={`Verified via ${sub.labReport.reportSource}`}
-                                            className="rounded border border-[#14532D]/20 bg-[#F0FDF4] px-1 py-0.2 text-[9px] font-semibold text-[#14532D]"
+                                            className="rounded border border-[#BBF7D0] bg-[#F0FDF4] px-1.5 py-0.5 text-[11px] font-semibold text-[#15803D]"
                                           >
                                             INDEPENDENT LAB-TESTED
                                           </span>
@@ -1536,39 +2142,57 @@ export const DrawerShell: React.FC = () => {
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center justify-end gap-1.5 border-t border-[#E5E7EB] pt-2">
-                                    {targetUrl && (
-                                      <a
-                                        href={targetUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2.5 py-1 text-[10px] font-semibold text-[#14532D] no-underline transition-colors hover:border-[#14532D] hover:bg-[#F0FDF4]"
-                                      >
-                                        <span>View Product</span>
-                                        <svg
-                                          width="9"
-                                          height="9"
-                                          viewBox="0 0 12 12"
-                                          fill="none"
-                                          xmlns="http://www.w3.org/2000/svg"
-                                          aria-hidden="true"
+                                  <div className="flex items-center justify-end gap-2 border-t border-[#E2E0D8] pt-2.5">
+                                    {targetUrl && (() => {
+                                      const lowerUrl = targetUrl.toLowerCase();
+                                      const isFk = lowerUrl.includes('flipkart.com');
+                                      const isAmz = lowerUrl.includes('amazon.in') || lowerUrl.includes('amazon.');
+                                      const btnClass = isFk
+                                        ? 'bg-[#2874F0] hover:bg-[#1E60D5] text-[#FFFFFF] border border-[#1E60D5]'
+                                        : isAmz
+                                          ? 'bg-[#FF9900] hover:bg-[#E47911] text-[#FFFFFF] border border-[#E47911]'
+                                          : 'border border-[#E2E0D8] bg-[#F2EFE9] text-[#134E2A] hover:border-[#134E2A] hover:bg-[#ECFDF5]';
+                                      const btnText = isFk
+                                        ? 'Buy on Flipkart'
+                                        : isAmz
+                                          ? 'Buy on Amazon.in'
+                                          : 'View Product';
+                                      return (
+                                        <a
+                                          href={targetUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-semibold no-underline transition-colors ${btnClass}`}
                                         >
-                                          <path
-                                            d="M4.5 2.5H9.5V7.5M9.5 2.5L2.5 9.5"
-                                            stroke="currentColor"
-                                            strokeWidth="1.4"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                          />
-                                        </svg>
-                                      </a>
-                                    )}
+                                          <span>{btnText}</span>
+                                          <svg
+                                            width="11"
+                                            height="11"
+                                            viewBox="0 0 12 12"
+                                            fill="none"
+                                            xmlns="http://www.w3.org/2000/svg"
+                                            aria-hidden="true"
+                                          >
+                                            <path
+                                              d="M4.5 2.5H9.5V7.5M9.5 2.5L2.5 9.5"
+                                              stroke="currentColor"
+                                              strokeWidth="1.5"
+                                              strokeLinecap="round"
+                                              strokeLinejoin="round"
+                                            />
+                                          </svg>
+                                        </a>
+                                      );
+                                    })()}
 
-                                    {tier !== 'amazon' && tier !== 'amazon-cart' && (
+                                    {tier !== 'amazon' &&
+                                      tier !== 'amazon-cart' &&
+                                      tier !== 'flipkart' &&
+                                      tier !== 'flipkart-cart' && (
                                       <button
                                         type="button"
                                         onClick={() => handleSwapInCart(item.id, sub)}
-                                        className="rounded bg-[#14532D] px-2.5 py-1 text-[10px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
+                                        className="rounded-md bg-[#134E2A] px-3 py-1.5 text-[12px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#166534]"
                                       >
                                         Swap in Cart
                                       </button>
@@ -1588,11 +2212,11 @@ export const DrawerShell: React.FC = () => {
           </div>
 
           {/* Drawer Footer */}
-          <footer className="flex items-center justify-between border-t border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2.5">
-            <span className="ns-mono truncate text-[11px] text-[#4B5563]">
+          <footer className="flex items-center justify-between border-t border-[#E2E0D8] bg-[#FFFFFF] px-5 py-3">
+            <span className="ns-mono truncate text-[12px] text-[#475569]">
               {hostDomain}
             </span>
-            <span className="ns-mono text-[11px] font-medium text-[#14532D]">
+            <span className="ns-mono text-[12px] font-medium text-[#134E2A]">
               MV3 · v0.1.0
             </span>
           </footer>

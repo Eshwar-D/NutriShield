@@ -8,14 +8,18 @@ export default {
     extend: {
       colors: {
         ns: {
-          bg: '#FAF9F6',
+          bg: '#F8F7F4',
           surface: '#FFFFFF',
-          border: '#E5E7EB',
-          text: '#111827',
-          muted: '#4B5563',
-          primary: '#14532D',
+          sand: '#F2EFE9',
+          border: '#E2E0D8',
+          text: '#0F172A',
+          muted: '#475569',
+          primary: '#134E2A',
           'primary-hover': '#166534',
-          'primary-soft': '#F0FDF4',
+          'primary-soft': '#ECFDF5',
+          safe: '#15803D',
+          'safe-bg': '#F0FDF4',
+          'safe-border': '#BBF7D0',
           'risk-high': '#B91C1C',
           'risk-high-bg': '#FEF2F2',
           'risk-high-border': '#FECACA',
@@ -25,6 +29,13 @@ export default {
         },
       },
       fontFamily: {
+        display: [
+          '"Plus Jakarta Sans"',
+          'Inter',
+          'system-ui',
+          '-apple-system',
+          'sans-serif',
+        ],
         sans: [
           'Inter',
           'system-ui',

@@ -9,7 +9,14 @@ export type DrawerTab = 'items' | 'checkout';
 
 export type AdditiveClass = 'benzoate' | 'sulfite' | 'colorant' | 'paraben';
 
-export type ExtractionTier = 'local-store' | 'amazon' | 'amazon-cart' | 'universal' | 'demo';
+export type ExtractionTier =
+  | 'local-store'
+  | 'amazon'
+  | 'amazon-cart'
+  | 'flipkart'
+  | 'flipkart-cart'
+  | 'universal'
+  | 'demo';
 
 export type CheckoutVerdictLevel = 'recommended' | 'caution' | 'high_risk';
 
@@ -19,21 +26,45 @@ export type ProfileConditionKey =
   | 'hypertension'
   | 'nut_allergy'
   | 'lactose_intolerance'
+  | 'soy_allergy'
+  | 'histamine_intolerance'
+  | 'fructose_malabsorption'
+  | 'sulfite_sensitivity'
+  | 'artificial_additive_sensitivity'
   | 'eczema'
   | 'psoriasis'
   | 'fragrance_allergy'
-  | 'sulfate_intolerance';
+  | 'sulfate_intolerance'
+  | 'paraben_sensitivity'
+  | 'acne_comedogenic_prone'
+  | 'rosacea_sensitivity'
+  | 'silicone_sensitivity';
 
 export interface HealthProfile {
+  age_group?: string;
+  dietary_preference?: string;
+  skin_type?: string;
+  scalp_type?: string;
+  sugar_sensitivity?: string;
+  sodium_sensitivity?: string;
   diabetes: boolean;
   celiac: boolean;
   hypertension: boolean;
   nut_allergy: boolean;
   lactose_intolerance: boolean;
+  soy_allergy: boolean;
+  histamine_intolerance: boolean;
+  fructose_malabsorption: boolean;
+  sulfite_sensitivity: boolean;
+  artificial_additive_sensitivity: boolean;
   eczema: boolean;
   psoriasis: boolean;
   fragrance_allergy: boolean;
   sulfate_intolerance: boolean;
+  paraben_sensitivity: boolean;
+  acne_comedogenic_prone: boolean;
+  rosacea_sensitivity: boolean;
+  silicone_sensitivity: boolean;
   custom_avoid_ingredients: string[];
   syncedAt?: string;
 }
@@ -41,6 +72,35 @@ export interface HealthProfile {
 export interface StoredUser {
   email?: string;
   name?: string;
+}
+
+export type IngredientSource =
+  | 'page_text'
+  | 'nutrishield_catalog'
+  | 'gallery_ocr'
+  | 'open_food_facts';
+
+export interface PlatformCartsMap {
+  store: CartItemInput[];
+  amazon: CartItemInput[];
+  flipkart: CartItemInput[];
+}
+
+export interface ProductAiSummaryResult {
+  source: string;
+  headline: string;
+  plain_english_breakdown: string;
+  profile_fit: string;
+  marketing_vs_reality: string;
+}
+
+export interface ResolveIngredientsResult {
+  found: boolean;
+  source: string;
+  raw_ingredients: string;
+  normalized_tokens: string[];
+  confidence?: string | null;
+  matched_image_url?: string | null;
 }
 
 export interface CartItemInput {
@@ -52,7 +112,9 @@ export interface CartItemInput {
   qty?: number;
   claims: string[];
   ingredients: string;
+  ingredientSource?: IngredientSource;
   asin?: string;
+  pid?: string;
   productUrl?: string;
   product_url?: string;
   image_url?: string;
@@ -199,6 +261,7 @@ export interface ExtensionStatusResponse {
   profile?: HealthProfile;
   html?: string;
   status?: number;
+  isBotBlock?: boolean;
   ocr?: OcrExtractResponse;
   error?: string;
 }

@@ -152,7 +152,7 @@ export function extractLocalStoreItems(): LocalStoreExtractionResult {
   const cartContainer = document.getElementById('ns-cart-container');
   if (cartContainer) {
     const cartRows = Array.from(cartContainer.querySelectorAll('[data-ns-cart-item]'));
-    const cartItems = cartRows
+    const cartItems = (Array.isArray(cartRows) ? cartRows : [])
       .map((el, idx) => parseProductElement(el, idx))
       .filter((item): item is CartItemInput => item !== null);
 
@@ -167,7 +167,7 @@ export function extractLocalStoreItems(): LocalStoreExtractionResult {
   }
 
   const catalogCards = Array.from(document.querySelectorAll('[data-ns-product-card]'));
-  const catalogItems = catalogCards
+  const catalogItems = (Array.isArray(catalogCards) ? catalogCards : [])
     .map((el, idx) => parseProductElement(el, idx))
     .filter((item): item is CartItemInput => item !== null);
 

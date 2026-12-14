@@ -18,6 +18,7 @@ import {
 } from './utils/chromeSafe';
 import { ProfileTab } from './components/ProfileTab';
 import { OcrAuditTab } from './components/OcrAuditTab';
+import { NutriShieldBrandMark } from './components/NutriShieldBrandMark';
 
 export const Popup: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PopupTab>('profile');
@@ -136,35 +137,32 @@ export const Popup: React.FC = () => {
   const activeCount = countActiveConditions(profile);
 
   return (
-    <div className="ns-shell-root flex min-h-[480px] max-h-[600px] w-[380px] flex-col bg-[#FAF9F6] text-[#111827]">
+    <div className="ns-shell-root flex min-h-[520px] max-h-[600px] w-[400px] flex-col bg-[#F8F7F4] text-[#0F172A]">
       {/* Header */}
-      <header className="border-b border-[#E5E7EB] bg-[#FFFFFF] px-4 py-3">
+      <header className="border-b border-[#E2E0D8] bg-[#FFFFFF] px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span
-              className="inline-block h-2.5 w-2.5 rounded-full bg-[#14532D]"
-              aria-hidden="true"
-            />
-            <span className="text-[15px] font-semibold tracking-[-0.01em] text-[#111827]">
+            <NutriShieldBrandMark size={24} />
+            <span className="ns-display text-[17px] font-extrabold tracking-tight text-[#0F172A]">
               NutriShield
             </span>
           </div>
 
           <div className="flex items-center gap-1.5">
             {token ? (
-              <span className="ns-mono rounded border border-[#14532D]/20 bg-[#F0FDF4] px-2 py-0.5 text-[10px] font-semibold text-[#14532D]">
+              <span className="ns-mono rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D]">
                 Synced
               </span>
             ) : (
-              <span className="ns-mono rounded border border-[#E5E7EB] bg-[#FAF9F6] px-2 py-0.5 text-[10px] font-medium text-[#4B5563]">
-                Local Mode
+              <span className="ns-mono rounded-md border border-[#E2E0D8] bg-[#F2EFE9] px-2.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                Local
               </span>
             )}
 
             <button
               type="button"
               onClick={handleAuditActiveTab}
-              className="rounded border border-[#14532D]/30 bg-[#F0FDF4] px-2 py-0.5 text-[10px] font-semibold text-[#14532D] transition-colors hover:border-[#14532D]"
+              className="rounded-md border border-[#BBF7D0] bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-semibold text-[#134E2A] transition-colors hover:border-[#134E2A]"
               title="Trigger NutriShield Audit on Current Site"
             >
               Audit Tab
@@ -173,13 +171,13 @@ export const Popup: React.FC = () => {
             <button
               type="button"
               onClick={handleOpenStore}
-              className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#14532D] transition-colors hover:border-[#14532D] hover:bg-[#F0FDF4]"
-              title="Open NutriShield Demo Store"
+              className="inline-flex items-center gap-1 rounded-md border border-[#E2E0D8] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#134E2A] transition-colors hover:border-[#134E2A] hover:bg-[#ECFDF5]"
+              title="Open NutriShield Catalog"
             >
-              <span>Store</span>
+              <span>Catalog</span>
               <svg
-                width="10"
-                height="10"
+                width="11"
+                height="11"
                 viewBox="0 0 12 12"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
@@ -201,15 +199,15 @@ export const Popup: React.FC = () => {
       {/* 2-Tab Switcher */}
       <nav
         aria-label="Popup sections"
-        className="grid grid-cols-2 border-b border-[#E5E7EB] bg-[#FFFFFF] px-4 pt-1"
+        className="grid grid-cols-2 border-b border-[#E2E0D8] bg-[#FFFFFF] px-4 pt-1"
       >
         <button
           type="button"
           onClick={() => setActiveTab('profile')}
-          className={`border-b-2 py-2.5 text-[12px] font-semibold transition-colors ${
+          className={`border-b-2 py-2.5 text-[13px] font-semibold transition-colors ${
             activeTab === 'profile'
-              ? 'border-[#14532D] text-[#14532D]'
-              : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+              ? 'border-[#134E2A] text-[#134E2A]'
+              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
           }`}
         >
           Health Profile
@@ -217,10 +215,10 @@ export const Popup: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab('ocr')}
-          className={`border-b-2 py-2.5 text-[12px] font-semibold transition-colors ${
+          className={`border-b-2 py-2.5 text-[13px] font-semibold transition-colors ${
             activeTab === 'ocr'
-              ? 'border-[#14532D] text-[#14532D]'
-              : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+              ? 'border-[#134E2A] text-[#134E2A]'
+              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
           }`}
         >
           Quick Label / OCR Audit
@@ -244,11 +242,11 @@ export const Popup: React.FC = () => {
       </main>
 
       {/* Footer */}
-      <footer className="flex items-center justify-between border-t border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2">
-        <span className="ns-mono truncate text-[10px] text-[#4B5563]">
+      <footer className="flex items-center justify-between border-t border-[#E2E0D8] bg-[#FFFFFF] px-4 py-2.5">
+        <span className="ns-mono truncate text-[12px] text-[#475569]">
           {injectStatus ?? `${activeCount} ${activeCount === 1 ? 'Rule' : 'Rules'} Active`}
         </span>
-        <span className="ns-mono shrink-0 text-[10px] font-medium text-[#14532D]">
+        <span className="ns-mono shrink-0 text-[12px] font-medium text-[#134E2A]">
           localhost:8000
         </span>
       </footer>

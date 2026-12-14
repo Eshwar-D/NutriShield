@@ -7,6 +7,13 @@ export default {
   theme: {
     extend: {
       fontFamily: {
+        display: [
+          '"Plus Jakarta Sans"',
+          'Inter',
+          'system-ui',
+          '-apple-system',
+          'sans-serif',
+        ],
         sans: [
           'Inter',
           'system-ui',

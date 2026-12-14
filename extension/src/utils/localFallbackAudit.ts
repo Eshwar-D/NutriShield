@@ -16,6 +16,11 @@ import { evaluateRegulatoryBans } from '../data/regulatoryDb';
 import { findIndependentLabReport, type LabReportRecord } from '../data/labReportsDb';
 import { scoreCleanLabelAndHonesty } from './cleanLabelScorer';
 
+type VirtualTriggerKey =
+  | 'barrier_sensitive'
+  | 'skin_oily_comedogenic'
+  | 'scalp_buildup_prone';
+
 interface ChemicalRule {
   id: string;
   patterns: RegExp[];
@@ -23,7 +28,7 @@ interface ChemicalRule {
   insCode?: string;
   additiveClass?: AdditiveClass;
   defaultSeverity: RiskSeverity;
-  profileTriggers?: ProfileConditionKey[];
+  profileTriggers?: Array<ProfileConditionKey | VirtualTriggerKey>;
   profileSeverity?: RiskSeverity;
   profileRationale?: string;
   generalRationale: string;
@@ -39,7 +44,7 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     patterns: [/\bmaltodextrin\b/i],
     canonicalName: 'Maltodextrin',
     defaultSeverity: 'moderate',
-    profileTriggers: ['diabetes'],
+    profileTriggers: ['diabetes', 'artificial_additive_sensitivity'],
     profileSeverity: 'high',
     profileRationale:
       'Contains Maltodextrin (Glycemic Index: 110), inducing faster blood glucose spikes than standard table sugar.',
@@ -60,10 +65,12 @@ const CHEMICAL_RULES: ChemicalRule[] = [
       /\bhfcs\b/i,
       /\binvert\s+syrup\b/i,
       /\bconcentrated\s+fruit\s+puree\b/i,
+      /\bhoney\b/i,
+      /\bagave\b/i,
     ],
-    canonicalName: 'High-GI Refined Sweetener (HFCS / Dextrose)',
+    canonicalName: 'High-GI / Free Fructose Sweetener',
     defaultSeverity: 'moderate',
-    profileTriggers: ['diabetes'],
+    profileTriggers: ['diabetes', 'fructose_malabsorption'],
     profileSeverity: 'high',
     profileRationale:
       'Contains high-glycemic simple sugars (Dextrose / HFCS / Invert Syrup) that cause rapid blood glucose spikes.',
@@ -82,7 +89,7 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     insCode: 'INS 211',
     additiveClass: 'benzoate',
     defaultSeverity: 'moderate',
-    profileTriggers: ['hypertension'],
+    profileTriggers: ['hypertension', 'histamine_intolerance', 'artificial_additive_sensitivity'],
     profileSeverity: 'moderate',
     profileRationale:
       'Contains Sodium Benzoate (INS 211), a synthetic sodium-based preservative adding to cumulative preservative and sodium load.',
@@ -108,8 +115,8 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     insCode: 'INS 220/223',
     additiveClass: 'sulfite',
     defaultSeverity: 'moderate',
-    profileTriggers: ['hypertension'],
-    profileSeverity: 'moderate',
+    profileTriggers: ['hypertension', 'sulfite_sensitivity', 'histamine_intolerance', 'artificial_additive_sensitivity'],
+    profileSeverity: 'high',
     profileRationale:
       'Contains Sulfite preservatives linked to respiratory sensitivity and cumulative additive load.',
     generalRationale: 'Synthetic sulfite preservative flagged in cumulative basket monitoring.',
@@ -141,7 +148,7 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     insCode: 'INS 102/110/129',
     additiveClass: 'colorant',
     defaultSeverity: 'moderate',
-    profileTriggers: ['eczema', 'psoriasis'],
+    profileTriggers: ['eczema', 'psoriasis', 'histamine_intolerance', 'artificial_additive_sensitivity'],
     profileSeverity: 'high',
     profileRationale:
       'Contains synthetic azo dyes (Tartrazine / Sunset Yellow / Carmoisine / Allura Red) associated with hypersensitivity and inflammatory flare-ups.',
@@ -160,7 +167,7 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     canonicalName: 'Parabens',
     additiveClass: 'paraben',
     defaultSeverity: 'moderate',
-    profileTriggers: ['eczema', 'psoriasis'],
+    profileTriggers: ['eczema', 'psoriasis', 'paraben_sensitivity'],
     profileSeverity: 'high',
     profileRationale:
       'Contains Paraben preservatives associated with endocrine disruption concerns and contact sensitization in compromised skin.',
@@ -182,7 +189,14 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     ],
     canonicalName: 'Sodium Lauryl Sulfate (SLS)',
     defaultSeverity: 'moderate',
-    profileTriggers: ['eczema', 'psoriasis', 'sulfate_intolerance'],
+    profileTriggers: [
+      'eczema',
+      'psoriasis',
+      'sulfate_intolerance',
+      'rosacea_sensitivity',
+      'barrier_sensitive',
+      'scalp_buildup_prone',
+    ],
     profileSeverity: 'high',
     profileRationale:
       'Contains Sodium Lauryl Sulfate (SLS), an aggressive anionic surfactant known to degrade epidermal barrier lipids and induce contact dermatitis.',
@@ -204,7 +218,14 @@ const CHEMICAL_RULES: ChemicalRule[] = [
     patterns: [/\bparfum\b/i, /\bfragrance\b/i, /\bartificial\s+flavou?r/i, /\bnature[-\s]*identical\s+flavou?r/i],
     canonicalName: 'Synthetic Parfum / Flavour',
     defaultSeverity: 'moderate',
-    profileTriggers: ['fragrance_allergy', 'eczema', 'psoriasis'],
+    profileTriggers: [
+      'fragrance_allergy',
+      'eczema',
+      'psoriasis',
+      'rosacea_sensitivity',
+      'artificial_additive_sensitivity',
+      'barrier_sensitive',
+    ],
     profileSeverity: 'high',
     profileRationale:
       'Contains undisclosed Synthetic Parfum / Fragrance compounds known to trigger allergic contact dermatitis and barrier irritation.',
@@ -224,6 +245,61 @@ const CHEMICAL_RULES: ChemicalRule[] = [
         label: 'Real Fruit',
       },
     ],
+  },
+  {
+    id: 'soy_derivatives',
+    patterns: [/\b(?:soy|soya|soy\s+lecithin|soy\s+protein)\b/i],
+    canonicalName: 'Soy Derivatives',
+    defaultSeverity: 'safe',
+    profileTriggers: ['soy_allergy'],
+    profileSeverity: 'high',
+    profileRationale: 'Contains soy-derived proteins or lecithin flagged by your Soy Allergy profile.',
+    generalRationale: 'Contains soy ingredient.',
+  },
+  {
+    id: 'glutamate_msg',
+    patterns: [/\b(?:monosodium\s+glutamate|msg|ins[\s-]*621|ins[\s-]*635)\b/i],
+    canonicalName: 'Glutamate / Ribonucleotide Flavour Enhancer',
+    insCode: 'INS 621 / 635',
+    defaultSeverity: 'moderate',
+    profileTriggers: ['histamine_intolerance', 'artificial_additive_sensitivity', 'hypertension'],
+    profileSeverity: 'high',
+    profileRationale:
+      'Contains MSG / INS 635 sodium glutamate enhancers that trigger histamine sensitivity and elevate dietary sodium.',
+    generalRationale: 'Synthetic umami flavour enhancer.',
+  },
+  {
+    id: 'comedogenic_petrolatum',
+    patterns: [/\b(?:paraffinum\s+liquidum|mineral\s+oil|petrolatum|isopropyl\s+myristate)\b/i],
+    canonicalName: 'Mineral Oil / Comedogenic Petrolatum',
+    defaultSeverity: 'moderate',
+    profileTriggers: ['acne_comedogenic_prone', 'skin_oily_comedogenic'],
+    profileSeverity: 'high',
+    profileRationale:
+      'Contains occlusive petrochemical emollients (Mineral Oil / Petrolatum / Isopropyl Myristate) flagged for Oily / Acne-Prone skin.',
+    generalRationale: 'Petroleum-derived occlusive emollient.',
+  },
+  {
+    id: 'synthetic_silicones',
+    patterns: [/\b(?:dimethicone|dimethiconol|cyclopentasiloxane|amodimethicone)\b/i],
+    canonicalName: 'Synthetic Silicones',
+    defaultSeverity: 'safe',
+    profileTriggers: ['silicone_sensitivity', 'scalp_buildup_prone'],
+    profileSeverity: 'high',
+    profileRationale:
+      'Contains film-forming synthetic silicones (Dimethicone / Cyclopentasiloxane) flagged for Oily / Dandruff-Prone scalp buildup or Silicone Sensitivity.',
+    generalRationale: 'Contains synthetic silicone polymer.',
+  },
+  {
+    id: 'alcohol_denat',
+    patterns: [/\b(?:alcohol\s+denat|denatured\s+alcohol)\b/i],
+    canonicalName: 'Denatured Alcohol',
+    defaultSeverity: 'moderate',
+    profileTriggers: ['rosacea_sensitivity', 'eczema', 'psoriasis', 'barrier_sensitive'],
+    profileSeverity: 'high',
+    profileRationale:
+      'Contains drying Alcohol Denat capable of compromising the skin barrier and triggering rosacea flushing.',
+    generalRationale: 'Volatile denatured alcohol solvent.',
   },
   {
     id: 'wheat_gluten',
@@ -505,13 +581,51 @@ export function runLocalFallbackAudit(
   const seenRuleIds = new Set<string>();
   let hasActiveProfileTrigger = false;
 
+  const skinType = (profile.skin_type || 'Normal').trim();
+  const scalpType = (profile.scalp_type || 'Normal').trim();
+  const virtualTriggers: Record<VirtualTriggerKey, boolean> = {
+    barrier_sensitive:
+      skinType === 'Dry' ||
+      skinType === 'Sensitive' ||
+      scalpType === 'Dry & Flaky' ||
+      scalpType === 'Sensitive / Dandruff-Prone',
+    skin_oily_comedogenic:
+      skinType === 'Oily' || skinType === 'Combination' || Boolean(profile.acne_comedogenic_prone),
+    scalp_buildup_prone: scalpType === 'Oily' || scalpType === 'Sensitive / Dandruff-Prone',
+  };
+
+  // Conditional face-product check for Coconut Oil on Oily / Acne-Prone Skin
+  const isFaceOrSkinCosmetic =
+    /\b(?:face\s*wash|facial|cleanser|moistur|cream|lotion|serum|sunscreen|spf|aqua)\b/i.test(
+      `${meta?.productName ?? ''} ${combinedText}`,
+    );
+  if (
+    virtualTriggers.skin_oily_comedogenic &&
+    isFaceOrSkinCosmetic &&
+    /\b(?:coconut\s+oil|cocos\s+nucifera(?:\s*\(coconut\))?(?:\s+seed)?\s+oil)\b/i.test(combinedText)
+  ) {
+    hasActiveProfileTrigger = true;
+    riskFlags.push({
+      compound: 'Coconut Oil (Comedogenic)',
+      canonicalName: 'Coconut Oil',
+      severity: 'high',
+      rationale:
+        'Contains Coconut Oil (high comedogenic rating ~4) inside a face/skin formulation, which can clog pores for Oily / Acne-Prone skin.',
+      isProfileTrigger: true,
+    });
+  }
+
   for (const rule of CHEMICAL_RULES) {
     const matched = rule.patterns.some((re) => re.test(combinedText));
     if (!matched) continue;
 
     if (!seenRuleIds.has(rule.id)) {
       seenRuleIds.add(rule.id);
-      const profileTriggered = (rule.profileTriggers ?? []).some((key) => Boolean(profile[key]));
+      const profileTriggered = (rule.profileTriggers ?? []).some((key) =>
+        key in virtualTriggers
+          ? virtualTriggers[key as VirtualTriggerKey]
+          : Boolean(profile[key as ProfileConditionKey]),
+      );
       if (profileTriggered) {
         hasActiveProfileTrigger = true;
       }
