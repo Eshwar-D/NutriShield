@@ -1,4 +1,4 @@
-export const API_BASE_URL = 'http://localhost:8000';
+export { API_BASE_URL } from '../config/api';
 export const TOKEN_STORAGE_KEY = 'nutrishield_token';
 
 declare global {

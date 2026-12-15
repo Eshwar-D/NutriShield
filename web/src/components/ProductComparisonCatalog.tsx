@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Check, ExternalLink, Search, SlidersHorizontal, ShoppingCart, X } from 'lucide-react';
-import { API_BASE_URL, getStoredToken } from '../lib/authBridge';
+import { API_BASE_URL } from '../config/api';
+import { getStoredToken } from '../lib/authBridge';
 import {
   type CartEntry,
   MAIN_CATEGORY_CONFIG,

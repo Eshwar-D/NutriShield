@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, ShoppingCart } from 'lucide-react';
-import { API_BASE_URL, getStoredToken } from '../lib/authBridge';
+import { API_BASE_URL } from '../config/api';
+import { getStoredToken } from '../lib/authBridge';
 import {
   type ProductDetailResponse,
   type StoreProduct,

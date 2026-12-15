@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { API_BASE_URL, getStoredToken } from '../lib/authBridge';
+import { API_BASE_URL } from '../config/api';
+import { getStoredToken } from '../lib/authBridge';
 import {
   type AuditFlagItem,
   type GreenwashingAlertItem,
@@ -119,7 +120,7 @@ export const Scanner: React.FC = () => {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Unable to audit label against http://localhost:8000.',
+          : `Unable to audit label against ${API_BASE_URL}.`,
       );
     } finally {
       setAuditLoading(false);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { API_BASE_URL, getStoredToken, syncAuthToExtension } from '../lib/authBridge';
+import { API_BASE_URL } from '../config/api';
+import { getStoredToken, syncAuthToExtension } from '../lib/authBridge';
 import type { ConditionKey, ProfileMeResponse, User, UserProfile } from '../types';
 
 const AGE_GROUPS = ['18-25', '26-35', '36-45', '46-60', '60+'];
@@ -169,7 +170,7 @@ export const Profile: React.FC = () => {
         if (!cancelled) {
           setError(
             err instanceof TypeError
-              ? 'Unable to reach backend API at http://localhost:8000.'
+              ? `Unable to reach backend API at ${API_BASE_URL}.`
               : err instanceof Error
                 ? err.message
                 : 'Unable to load profile.',
@@ -288,7 +289,7 @@ export const Profile: React.FC = () => {
     } catch (err: unknown) {
       setError(
         err instanceof TypeError
-          ? 'Unable to reach backend API at http://localhost:8000.'
+          ? `Unable to reach backend API at ${API_BASE_URL}.`
           : err instanceof Error
             ? err.message
             : 'Unable to save health profile.',

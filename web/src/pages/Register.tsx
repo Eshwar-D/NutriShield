@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { NutriShieldLogo } from '../components/NutriShieldLogo';
-import { API_BASE_URL, syncAuthToExtension } from '../lib/authBridge';
+import { API_BASE_URL } from '../config/api';
+import { syncAuthToExtension } from '../lib/authBridge';
 import type { AuthResponse } from '../types';
 
 export const Register: React.FC = () => {
@@ -51,7 +52,7 @@ export const Register: React.FC = () => {
       navigate('/profile');
     } catch (err: unknown) {
       if (err instanceof TypeError) {
-        setError('Unable to reach backend API at http://localhost:8000.');
+        setError(`Unable to reach backend API at ${API_BASE_URL}.`);
       } else {
         setError(err instanceof Error ? err.message : 'Unable to register account.');
       }
